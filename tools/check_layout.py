@@ -6,11 +6,13 @@ Reports, per diagram:
              edge's own endpoints (or the host of a boundary-event source)
   overlap  - pairs of segments from different edges lying on the same line
              with overlapping extent (drawn on top of each other)
+  touch    - collinear segments of different edges that meet end-to-end
+             without sharing an endpoint node: they read as one line
   cross    - perpendicular crossings between segments of different edges
   covered  - enhanced elements whose bottom-right / top-right badge corner is
              covered by a boundary event
 
-Exit status 1 if `through` or `overlap` is non-zero (use --max-cross N to
+Exit status 1 if `through`, `overlap` or `touch` is non-zero (use --max-cross N to
 also gate crossings).
 
 Usage:  python tools/check_layout.py FILE.bpmn [--verbose]
@@ -56,9 +58,15 @@ def segments(pts):
     return list(zip(pts, pts[1:]))
 
 
+def shared_end(p1, p2):
+    """Edges that meet at a common source/target point legitimately touch."""
+    e1 = {tuple(map(round, p1[0])), tuple(map(round, p1[-1]))}
+    return bool(e1 & {tuple(map(round, p2[0])), tuple(map(round, p2[-1]))})
+
+
 def check(path, verbose=False):
     shapes, edges, attached, enhanced = load(path)
-    through, overlap, cross, covered = [], [], [], []
+    through, overlap, cross, covered, touch = [], [], [], [], []
     for fid, (s, t, pts) in edges.items():
         skip = {s, t, attached.get(s), attached.get(t)}
         for (ax, ay), (bx, by) in segments(pts):
@@ -77,10 +85,14 @@ def check(path, verbose=False):
                     o = min(max(a[1], b[1]), max(c[1], d[1])) - max(min(a[1], b[1]), min(c[1], d[1]))
                     if o > 2:
                         overlap.append((f1, f2, round(o)))
+                    elif o > -4 and not shared_end(p1, p2):
+                        touch.append((f1, f2))
                 elif h1 and h2 and abs(a[1] - c[1]) < 0.5:
                     o = min(max(a[0], b[0]), max(c[0], d[0])) - max(min(a[0], b[0]), min(c[0], d[0]))
                     if o > 2:
                         overlap.append((f1, f2, round(o)))
+                    elif o > -4 and not shared_end(p1, p2):
+                        touch.append((f1, f2))
                 elif (v1 and h2) or (h1 and v2):
                     (vx, vy0, vy1), (hy, hx0, hx1) = ((a[0], *sorted((a[1], b[1]))), (c[1], *sorted((c[0], d[0])))) \
                         if v1 else ((c[0], *sorted((c[1], d[1]))), (a[1], *sorted((a[0], b[0]))))
@@ -92,7 +104,7 @@ def check(path, verbose=False):
             bx, by, bw, bh = shapes[b]
             if bx < x + w - 3 < bx + bw and by < y + h - 3 < by + bh:
                 covered.append((host, b))
-    return dict(through=through, overlap=overlap, cross=cross, covered=covered)
+    return dict(through=through, overlap=overlap, touch=touch, cross=cross, covered=covered)
 
 
 def main(argv=None):
@@ -105,12 +117,12 @@ def main(argv=None):
     for f in a.files:
         r = check(f, a.verbose)
         print(f'{f}: through={len(r["through"])} overlap={len(r["overlap"])} '
-              f'cross={len(r["cross"])} covered={len(r["covered"])}')
+              f'touch={len(r["touch"])} cross={len(r["cross"])} covered={len(r["covered"])}')
         if a.verbose:
-            for k in ('through', 'overlap', 'cross', 'covered'):
+            for k in ('through', 'overlap', 'touch', 'cross', 'covered'):
                 for item in r[k]:
                     print(f'  {k}: {item}')
-        if r['through'] or r['overlap'] or (a.max_cross is not None and len(r['cross']) > a.max_cross):
+        if r['through'] or r['overlap'] or r['touch'] or (a.max_cross is not None and len(r['cross']) > a.max_cross):
             bad = True
     return 1 if bad else 0
 

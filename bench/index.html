@@ -1236,7 +1236,16 @@ function renderDiagram(){
       'font-size':11,'font-family':'ui-monospace,monospace',
       transform:`rotate(-90 ${l.x+13} ${l.y+l.h/2})`,'text-anchor':'middle'});
     lab.setAttribute('fill', l.enhanced?'#5FCBB0':'#7A8498');
-    lab.textContent=(l.name||'lane')+(l.enhanced?'  ◆ enhanced':'');
+    const full=(l.name||'lane')+(l.enhanced?'  ◆ enhanced':'');
+    const fit=Math.max(8,Math.floor((l.h-12)/6.7));          // ~6.7px per mono char at 11px
+    if(full.length<=fit){ lab.textContent=full; }
+    else {                                                     // two columns of text, then ellipsis
+      const lines=wrapText(full,fit).slice(0,2);
+      if(wrapText(full,fit).length>2) lines[1]=lines[1].slice(0,fit-1)+'…';
+      lines.forEach((t,i)=>{ const ts=svgNode('tspan',{x:l.x+13,dy:i?'1.15em':'-0.35em'}); ts.textContent=t; lab.appendChild(ts); });
+      lab.setAttribute('x',l.x+13);
+    }
+    const ttl=svgNode('title'); ttl.textContent=full; lab.appendChild(ttl);
     g.appendChild(lab);
     root.appendChild(g);
   }
@@ -1301,16 +1310,26 @@ function renderDiagram(){
   }
   // edge labels last → always legible, placed on a clear stretch (never over a node)
   const labLayer=svgNode('g',{id:'labelLayer'}); root.appendChild(labLayer);
+  // node captions drawn outside their shape (events below, gateways above) are obstacles too
+  const takenLabels=[];
+  for(const [bid,b] of d.boxes){
+    const n=STATE.model&&STATE.model.nodesById.get(bid)||{}; if(!n.name||b.kind==='task'||b.kind==='subprocess') continue;
+    const lines=wrapText(n.name, b.kind==='gateway'?22:18), cw=Math.max(...lines.map(l=>l.length))*5.8;
+    const top=b.kind==='gateway'? b.y-18-(lines.length-1)*12 : b.y+b.h+2;
+    takenLabels.push({x:b.x+b.w/2-cw/2, y:top, w:cw, h:lines.length*12+2});
+  }
   for(const e of d.edges){
     if(!e.label) continue;
     // a branch whose route bends: label its last run, where it is no longer
     // sharing a trunk with sibling branches
     let pos=null;
+    const lw=Math.max(18, e.label.length*6.0+14);
     if(e.branch && e.pts && e.pts.length>=3){
       const a=e.pts[e.pts.length-2], b=e.pts[e.pts.length-1];
-      if(Math.hypot(b.x-a.x,b.y-a.y)>60) pos=clearLabelPoint([a,b], d.boxes, 0.4);
+      if(Math.hypot(b.x-a.x,b.y-a.y)>60) pos=clearLabelPoint([a,b], d.boxes, 0.4, lw, takenLabels);
     }
-    if(!pos) pos=clearLabelPoint(e.pts, d.boxes, e.branch?0.28:0.5);
+    if(!pos) pos=clearLabelPoint(e.pts, d.boxes, e.branch?0.28:0.5, lw, takenLabels);
+    takenLabels.push({x:pos.x-lw/2, y:pos.y-8.5, w:lw, h:17});
     drawEdgeLabel(labLayer, e.label, pos.x, pos.y, e.branch, e.id===STATE.selectedEdge);
   }
   // token layer on top
@@ -1330,8 +1349,15 @@ function renderNode(n,box){
     g.appendChild(svgNode('path',{d:`M${c.x},${box.y} L${box.x+box.w},${c.y} L${c.x},${box.y+box.h} L${box.x},${c.y} Z`,
       fill:'#1A2030',stroke: n.enh?'#43C7A6':'#3C4658','stroke-width':n.enh?2:1.4}));
     const sym=svgNode('text',{x:c.x,y:c.y+5,'text-anchor':'middle',fill:'#8893A6','font-size':16});
-    sym.textContent = n.local==='exclusiveGateway'?'×': n.local==='parallelGateway'?'+': n.local==='inclusiveGateway'?'○':'◇';
-    g.appendChild(sym);
+    if(n.local==='eventBasedGateway'){            // BPMN marker: double circle + pentagon
+      g.appendChild(svgNode('circle',{cx:c.x,cy:c.y,r:r*0.46,fill:'none',stroke:'#8893A6','stroke-width':1.2}));
+      g.appendChild(svgNode('circle',{cx:c.x,cy:c.y,r:r*0.38,fill:'none',stroke:'#8893A6','stroke-width':1}));
+      const pr=r*0.24, pts=[0,1,2,3,4].map(i=>{const a=-Math.PI/2+i*2*Math.PI/5;return `${(c.x+pr*Math.cos(a)).toFixed(1)},${(c.y+pr*Math.sin(a)).toFixed(1)}`;});
+      g.appendChild(svgNode('polygon',{points:pts.join(' '),fill:'none',stroke:'#8893A6','stroke-width':1.2}));
+    } else {
+      sym.textContent = n.local==='exclusiveGateway'?'×': n.local==='parallelGateway'?'+': n.local==='inclusiveGateway'?'○':'◇';
+      g.appendChild(sym);
+    }
   } else if(box.kind==='start'||box.kind==='end'||box.kind==='intermediate'){
     const r=box.w/2;
     g.appendChild(svgNode('circle',{cx:c.x,cy:c.y,r,
@@ -1339,7 +1365,7 @@ function renderNode(n,box){
       'stroke-width': box.kind==='end'?2.4:(n.enh?2:1.5)}));
     if(box.kind==='intermediate') g.appendChild(svgNode('circle',{cx:c.x,cy:c.y,r:r-3.5,fill:'none',stroke:'#3C4658','stroke-width':1}));
     if(n.eventDefs && n.eventDefs.length){
-      const sym=svgNode('text',{x:c.x,y:c.y+4,'text-anchor':'middle',fill:'#8893A6','font-size':12});
+      const sym=svgNode('text',{x:c.x,y:c.y+5,'text-anchor':'middle',fill:'#B8C0CF','font-size':14});
       sym.textContent = /message/i.test(n.eventDefs[0])?'✉': /timer/i.test(n.eventDefs[0])?'⏱':/signal/i.test(n.eventDefs[0])?'▲':/error/i.test(n.eventDefs[0])?'⚡':'◆';
       g.appendChild(sym);
     }
@@ -1373,8 +1399,9 @@ function renderNode(n,box){
         {fill:'#C8CFDC','font-size':11.5,'font-family':'ui-sans-serif,system-ui'});
     }
   } else if(n.name){
-    const lines=wrapText(n.name, 18);
-    multilineLabel(g, lines, c.x, box.y+box.h+13, 12,
+    const lines=wrapText(n.name, 22);
+    // above the diamond: split branches leave from the bottom vertex
+    multilineLabel(g, lines, c.x, box.y-6-(lines.length-1)*12, 12,
       {fill:'#9AA3B5','font-size':10.5,'font-family':'ui-sans-serif,system-ui'});
   }
 
@@ -1444,11 +1471,14 @@ function multilineLabel(parent,lines,x,topY,lineH,attrs){
 /* pick a point along the edge that doesn't sit on top of any node box,
    as close as possible to the preferred fraction (keeps labels readable
    without covering elements) */
-function clearLabelPoint(pts, boxes, preferFrac){
-  const inside=p=>{ for(const b of boxes.values()){
-    if(p.x>b.x-3&&p.x<b.x+b.w+3&&p.y>b.y-3&&p.y<b.y+b.h+3) return true; } return false; };
+function clearLabelPoint(pts, boxes, preferFrac, w, taken){
+  // the whole chip (w × 17) must clear every node box and every chip placed so far
+  const hw=(w||18)/2+2, hh=10;
+  const hit=(p,b)=>p.x+hw>b.x-3&&p.x-hw<b.x+b.w+3&&p.y+hh>b.y-3&&p.y-hh<b.y+b.h+3;
+  const inside=p=>{ for(const b of boxes.values()) if(hit(p,b)) return true;
+    for(const b of (taken||[])) if(hit(p,b)) return true; return false; };
   let best=null, bestScore=Infinity;
-  for(let f=0.08; f<=0.92; f+=0.035){
+  for(let f=0.06; f<=0.94; f+=0.02){
     const p=pointAtFrac(pts,f);
     if(inside(p)) continue;
     const score=Math.abs(f-preferFrac);
@@ -1523,14 +1553,18 @@ function highlightSelection(){ /* handled in renderNode via STATE.selectedId */ 
    TOKEN SIMULATOR
    =================================================================== */
 function startNodes(m){
+  // one token per process, at its first start event; further start events are
+  // alternative triggers (e.g. "withdraw request") and are listed, not fired
   const starts=[...m.nodesById.values()].filter(n=>n.local==='startEvent');
-  if(starts.length) return starts;
+  if(starts.length){ const seen=new Set(); return starts.filter(n=>!seen.has(n.processId)&&seen.add(n.processId)); }
   return [...m.nodesById.values()].filter(n=>n.incoming.length===0);
 }
 function resetSim(silent){
   STATE.tokens=[]; STATE.tokenSeq=0; STATE.pending=null; pauseRun();
   for(const s of startNodes(STATE.model)) STATE.tokens.push({id:++STATE.tokenSeq, at:s.id});
-  if(!silent){ STATE.log=[]; logMsg('sys','sys','simulation reset — '+STATE.tokens.length+' token(s) at start'); }
+  if(!silent){ STATE.log=[]; logMsg('sys','sys','simulation reset — '+STATE.tokens.length+' token(s) at start');
+    const alt=[...STATE.model.nodesById.values()].filter(n=>n.local==='startEvent'&&!STATE.tokens.some(t=>t.at===n.id));
+    if(alt.length) logMsg('sys','sys','alternative start event(s) not fired: '+alt.map(label).join(', ')); }
   renderTokens(); renderLog();
 }
 function nodeById(id){return STATE.model.nodesById.get(id);}
@@ -1551,7 +1585,7 @@ function decisionFor(tok){
   const n=nodeById(tok.at); if(!n) return null;
   const outs=outFlows(n);
   const opts=[];
-  const isExclusive = n.local==='exclusiveGateway'||n.local==='inclusiveGateway';
+  const isExclusive = n.local==='exclusiveGateway'||n.local==='inclusiveGateway'||n.local==='eventBasedGateway';
   if(isExclusive && outs.length>1){
     outs.forEach(f=>opts.push({kind:'flow', label:f.name||'', target:f.targetRef, flow:f}));
   } else {
@@ -1588,7 +1622,7 @@ function step(){
     const n=nodeById(tok.at); if(!n){ continue; }
     const outs=outFlows(n);
     if(outs.length===0){ logMsg('done','✓',`token ${tok.id} completed at ${label(n)}`); continue; }
-    const isExclusive = n.local==='exclusiveGateway'||n.local==='inclusiveGateway';
+    const isExclusive = n.local==='exclusiveGateway'||n.local==='inclusiveGateway'||n.local==='eventBasedGateway';
     if(n.local==='parallelGateway' && outs.length>1){
       for(const f of outs){ placeToken(next,++STATE.tokenSeq,f.targetRef); movedEnhanced=enhEnter(f.targetRef)||movedEnhanced; }
       logMsg('enter','⑂',`parallel fork at ${label(n)} → ${outs.length} tokens`);
@@ -1677,7 +1711,8 @@ function showBranchPicker(node,opts){
     'box-shadow:0 10px 30px rgba(0,0,0,.5);max-width:560px';
   const h=el('div'); h.style.cssText='font-family:var(--font-mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--escal);margin-bottom:8px';
   const hasB=opts.some(o=>o.kind==='boundary');
-  h.textContent=`${hasB?'path':'branch'} · ${node.enh?(node.enh.determinism==='nondeterministic'?'AI ':'Program '):''}${hasB?'':'gateway · '}${label(node)}`;
+  const evGw=node.local==='eventBasedGateway';
+  h.textContent=evGw?'which event happens first?':`${hasB?'path':'branch'} · ${node.enh?(node.enh.determinism==='nondeterministic'?'AI ':'Program '):''}${hasB?'':'gateway · '}${label(node)}`;
   div.appendChild(h);
   const row=el('div'); row.style.cssText='display:flex;gap:7px;flex-wrap:wrap';
   opts.forEach(o=>{
