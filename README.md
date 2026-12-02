@@ -28,7 +28,7 @@ any BPMN 2.0 tool; tools that don't know BPMNx ignore the extension.
 | Path | What |
 |---|---|
 | [`spec/SPECIFICATION.md`](spec/SPECIFICATION.md) | The specification (normative). Changes from 1.0 are in §10. |
-| [`bench/index.html`](bench/index.html) | **BPMNx Bench**: open in a browser, load a `.bpmn`, see the diagram, conformance report, resolved policy per element, and step tokens through it. It is the reference implementation. |
+| [`bench/index.html`](bench/index.html) | **BPMNx Bench**: open in a browser, load a `.bpmn`, see the diagram, conformance report, resolved policy, layout check and per-step one-pagers, and step tokens through it. It is the reference implementation. |
 | [`schema/bpmnx-1.1.xsd`](schema/bpmnx-1.1.xsd) | XSD for the extension vocabulary (`bpmnx-1.0.xsd` kept for legacy files). |
 | [`tools/`](tools) | Python CLI: validator, policy resolver, 1.0 → 1.1 migrator, BPMNDI layout generator. |
 | [`examples/`](examples) | Element scope, lane inheritance (one deliberately failing), black-box participant. |
@@ -45,7 +45,18 @@ python tools/migrate_1_0_to_1_1.py --in-place old.bpmn  # 1.0 -> 1.1
 python tools/add_bpmndi.py --in-place file.bpmn         # generate a diagram layout
 ```
 
-Or open `bench/index.html` and drag a file in.
+Or skip the scripts: open `bench/index.html` and drag a file in. The Bench does all of it in the browser:
+
+| In the Bench | Replaces |
+|---|---|
+| **Validate** tab | `validate_bpmnx.py` (same engine, parity-tested) |
+| **Policy** tab, *Export .txt / .json* | `resolve_policy.py` (identical text output) |
+| **Layout** tab: through / overlap / touch / cross / covered | `check_layout.py` |
+| **Tools ▾ › Save .bpmn with diagram layout** | `add_bpmndi.py` (writes the layout the Bench draws into BPMNDI) |
+| **Tools ▾ › Migrate BPMNx 1.0 → 1.1** | `migrate_1_0_to_1_1.py` |
+| **Tools ▾ › Step one-pager(s)**, or *Step one-pager* in the inspector | per-step brief: what, who, actions, inputs, outputs, AI guardrails, one Letter page per step; print to PDF |
+
+The Python tools stay for CI and batch use.
 
 ## Develop
 
