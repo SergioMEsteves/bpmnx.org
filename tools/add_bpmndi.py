@@ -355,17 +355,21 @@ def build(root):
         tot = 0
         for (ax, ay), (bx, by) in segs(pts):
             for (cx, cy), (dx, dy) in used:
+                # overlap length; collinear runs that only touch end-to-end still
+                # read as one line, so a touch costs as much as 60px of overlap
                 if abs(ax - bx) < .5 and abs(cx - dx) < .5 and abs(ax - cx) < .5:
-                    tot += max(0, min(max(ay, by), max(cy, dy)) - max(min(ay, by), min(cy, dy)))
+                    o = min(max(ay, by), max(cy, dy)) - max(min(ay, by), min(cy, dy))
+                    tot += o if o > 0 else (60 if o > -4 else 0)
                 elif abs(ay - by) < .5 and abs(cy - dy) < .5 and abs(ay - cy) < .5:
-                    tot += max(0, min(max(ax, bx), max(cx, dx)) - max(min(ax, bx), min(cx, dx)))
+                    o = min(max(ax, bx), max(cx, dx)) - max(min(ax, bx), min(cx, dx))
+                    tot += o if o > 0 else (60 if o > -4 else 0)
         return tot
 
     indeg = defaultdict(int)
     for p_ in procs.values():
         for f in p_.iter(q(BPMN, 'sequenceFlow')):
             indeg[f.get('targetRef')] += 1
-    BEND, CROSS, SHARE = 30, 220, 0.6
+    BEND, CROSS, SHARE, STACK = 30, 220, 0.6, 2000
     routes = {}  # fid -> [s, t, [[x, y], ...]]   (insertion order = output order)
 
     def route_flow(fid, s, t):
@@ -379,10 +383,17 @@ def build(root):
             cands = [c for c in cands if abs(c[0][1] - by) < 1 and c[1][1] > c[0][1]] or cands
         clear = [c for c in cands if not hits(c, obs, 10)] or \
                 [c for c in cands if not hits(c, obs)] or [d]
-        used = [sg for _, _, p in routes.values() for sg in segs([tuple(v) for v in p])]
+        others = {k: v for k, v in routes.items() if k != fid}
+        used = [sg for _, _, p in others.values() for sg in segs([tuple(v) for v in p])]
+        # arrowheads already landing on this target (same point = stacked heads)
+        heads = {tuple(map(round, p[-1])) for s_, t_, p in others.values() if t_ == t}
         best = min(clear, key=lambda c: plen(c) + BEND * (len(c) - 2)
-                   + CROSS * crossings(c, used) + SHARE * shared(c, used))
-        routes[fid] = [s, t, [list(v) for v in best]]
+                   + CROSS * crossings(c, used) + SHARE * shared(c, used)
+                   + STACK * (tuple(map(round, c[-1])) in heads))
+        if fid in routes:   # second pass: keep the original insertion order
+            routes[fid][2] = [list(v) for v in best]
+        else:
+            routes[fid] = [s, t, [list(v) for v in best]]
 
     def route_message(fid, s, t):
         (sx, sy), (tx, ty) = center(s), center(t)
@@ -401,7 +412,10 @@ def build(root):
             gx = nx + nw / 2 + COL_W / 2 - 6
             ncy = ny + nh / 2
             far = y2 if node_end == s else y1
-            side = [(nx + nw, ncy), (gx, ncy), (gx, far)]
+            # exit below/above the centre line so the message flow never shares
+            # the first segment with a sequence flow leaving the same side
+            ey = ncy + (12 if far > ncy else -12)
+            side = [(nx + nw, ey), (gx, ey), (gx, far)]
             pts = side if node_end == s else side[::-1]
         else:
             pts = [(x, y1), (x, y2)]
@@ -411,6 +425,14 @@ def build(root):
         for f in proc.iter(q(BPMN, 'sequenceFlow')):
             if f.get('sourceRef') in bounds and f.get('targetRef') in bounds:
                 route_flow(f.get('id'), f.get('sourceRef'), f.get('targetRef'))
+    # second pass: an edge routed early could not see the ones after it; re-route
+    # any edge whose arrowhead lands on the same point as another edge's
+    ends = defaultdict(list)
+    for fid, (s, t, p) in routes.items():
+        ends[(t, tuple(map(round, p[-1])))].append(fid)
+    for group in ends.values():
+        for fid in group[:-1]:
+            route_flow(fid, routes[fid][0], routes[fid][1])
     if collab is not None:
         for f in collab.findall(q(BPMN, 'messageFlow')):
             if f.get('sourceRef') in bounds and f.get('targetRef') in bounds:
@@ -421,7 +443,7 @@ def build(root):
     # across the channel, ordered so that where each one turns next does not
     # cross its neighbours (Wybrow, Marriott & Stuckey 2009, simplified).
     # Endpoints that sit on a node slide along its outline (port spreading).
-    TRACK = 8
+    TRACK = 12
 
     def snap(node, pt, axis):
         x, y, w, h = bounds[node]

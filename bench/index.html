@@ -172,6 +172,11 @@
   .vrow .vmsg .code{font-family:var(--font-mono);font-size:10.5px;color:var(--faint);margin-right:6px}
   .vrow .vref{font-family:var(--font-mono);font-size:11px;color:var(--accent);cursor:pointer;white-space:nowrap}
   .vrow .vref:hover{text-decoration:underline}
+  .ptool{display:flex;gap:8px;align-items:center;padding:6px 16px 8px;font-size:12px;color:var(--muted)}
+  .ptool button{font-size:11.5px;padding:3px 9px}
+  .vrow .vmsg .prov{font-family:var(--font-mono);font-size:10px;color:var(--faint)}
+  .insp-actions{margin-top:9px;display:flex;gap:6px}
+  .insp-actions button{font-size:11.5px;padding:4px 10px}
   .logrow{display:flex;gap:10px;padding:5px 16px;font-family:var(--font-mono);font-size:11.5px;align-items:baseline}
   .logrow .t{color:var(--faint);flex:0 0 38px}
   .logrow .ico{flex:0 0 16px;text-align:center}
@@ -214,6 +219,15 @@
     <option value="120">4×</option>
   </select>
   <div class="seg"><button id="manualBtn" class="on" title="Pick gateway branches and boundary-event paths by hand">⛢ Manual branch</button></div>
+  <select id="toolsSel" title="Reports and exports">
+    <option value="">Tools ▾</option>
+    <option value="onepager">Step one-pager (selected step) · PDF</option>
+    <option value="onepagers">Step one-pagers (all steps) · PDF</option>
+    <option value="policyTxt">Policy report · .txt</option>
+    <option value="policyJson">Policy report · .json</option>
+    <option value="saveDI">Save .bpmn with diagram layout</option>
+    <option value="migrate">Migrate BPMNx 1.0 → 1.1 · .bpmn</option>
+  </select>
 </header>
 
 <main>
@@ -244,10 +258,14 @@
   <div class="bottom">
     <div class="tabs">
       <button id="tabValidate" class="on">Conformance <span class="count" id="vCount">0</span></button>
+      <button id="tabPolicy">Policy <span class="count" id="pCount">0</span></button>
+      <button id="tabLayout">Layout <span class="count" id="yCount">0</span></button>
       <button id="tabLog">Run log <span class="count" id="lCount">0</span></button>
       <button id="minBtn" class="minbtn" title="Minimize panel" aria-label="Minimize panel">▾</button>
     </div>
     <div class="tabbody" id="validateBody"></div>
+    <div class="tabbody" id="policyBody" style="display:none"></div>
+    <div class="tabbody" id="layoutBody" style="display:none"></div>
     <div class="tabbody" id="logBody" style="display:none"></div>
   </div>
 </main>
@@ -1236,7 +1254,16 @@ function renderDiagram(){
       'font-size':11,'font-family':'ui-monospace,monospace',
       transform:`rotate(-90 ${l.x+13} ${l.y+l.h/2})`,'text-anchor':'middle'});
     lab.setAttribute('fill', l.enhanced?'#5FCBB0':'#7A8498');
-    lab.textContent=(l.name||'lane')+(l.enhanced?'  ◆ enhanced':'');
+    const full=(l.name||'lane')+(l.enhanced?'  ◆ enhanced':'');
+    const fit=Math.max(8,Math.floor((l.h-12)/6.7));          // ~6.7px per mono char at 11px
+    if(full.length<=fit){ lab.textContent=full; }
+    else {                                                     // two columns of text, then ellipsis
+      const lines=wrapText(full,fit).slice(0,2);
+      if(wrapText(full,fit).length>2) lines[1]=lines[1].slice(0,fit-1)+'…';
+      lines.forEach((t,i)=>{ const ts=svgNode('tspan',{x:l.x+13,dy:i?'1.15em':'-0.35em'}); ts.textContent=t; lab.appendChild(ts); });
+      lab.setAttribute('x',l.x+13);
+    }
+    const ttl=svgNode('title'); ttl.textContent=full; lab.appendChild(ttl);
     g.appendChild(lab);
     root.appendChild(g);
   }
@@ -1301,16 +1328,26 @@ function renderDiagram(){
   }
   // edge labels last → always legible, placed on a clear stretch (never over a node)
   const labLayer=svgNode('g',{id:'labelLayer'}); root.appendChild(labLayer);
+  // node captions drawn outside their shape (events below, gateways above) are obstacles too
+  const takenLabels=[];
+  for(const [bid,b] of d.boxes){
+    const n=STATE.model&&STATE.model.nodesById.get(bid)||{}; if(!n.name||b.kind==='task'||b.kind==='subprocess') continue;
+    const lines=wrapText(n.name, b.kind==='gateway'?22:18), cw=Math.max(...lines.map(l=>l.length))*5.8;
+    const top=b.kind==='gateway'? b.y-18-(lines.length-1)*12 : b.y+b.h+2;
+    takenLabels.push({x:b.x+b.w/2-cw/2, y:top, w:cw, h:lines.length*12+2});
+  }
   for(const e of d.edges){
     if(!e.label) continue;
     // a branch whose route bends: label its last run, where it is no longer
     // sharing a trunk with sibling branches
     let pos=null;
+    const lw=Math.max(18, e.label.length*6.0+14);
     if(e.branch && e.pts && e.pts.length>=3){
       const a=e.pts[e.pts.length-2], b=e.pts[e.pts.length-1];
-      if(Math.hypot(b.x-a.x,b.y-a.y)>60) pos=clearLabelPoint([a,b], d.boxes, 0.4);
+      if(Math.hypot(b.x-a.x,b.y-a.y)>60) pos=clearLabelPoint([a,b], d.boxes, 0.4, lw, takenLabels);
     }
-    if(!pos) pos=clearLabelPoint(e.pts, d.boxes, e.branch?0.28:0.5);
+    if(!pos) pos=clearLabelPoint(e.pts, d.boxes, e.branch?0.28:0.5, lw, takenLabels);
+    takenLabels.push({x:pos.x-lw/2, y:pos.y-8.5, w:lw, h:17});
     drawEdgeLabel(labLayer, e.label, pos.x, pos.y, e.branch, e.id===STATE.selectedEdge);
   }
   // token layer on top
@@ -1330,8 +1367,15 @@ function renderNode(n,box){
     g.appendChild(svgNode('path',{d:`M${c.x},${box.y} L${box.x+box.w},${c.y} L${c.x},${box.y+box.h} L${box.x},${c.y} Z`,
       fill:'#1A2030',stroke: n.enh?'#43C7A6':'#3C4658','stroke-width':n.enh?2:1.4}));
     const sym=svgNode('text',{x:c.x,y:c.y+5,'text-anchor':'middle',fill:'#8893A6','font-size':16});
-    sym.textContent = n.local==='exclusiveGateway'?'×': n.local==='parallelGateway'?'+': n.local==='inclusiveGateway'?'○':'◇';
-    g.appendChild(sym);
+    if(n.local==='eventBasedGateway'){            // BPMN marker: double circle + pentagon
+      g.appendChild(svgNode('circle',{cx:c.x,cy:c.y,r:r*0.46,fill:'none',stroke:'#8893A6','stroke-width':1.2}));
+      g.appendChild(svgNode('circle',{cx:c.x,cy:c.y,r:r*0.38,fill:'none',stroke:'#8893A6','stroke-width':1}));
+      const pr=r*0.24, pts=[0,1,2,3,4].map(i=>{const a=-Math.PI/2+i*2*Math.PI/5;return `${(c.x+pr*Math.cos(a)).toFixed(1)},${(c.y+pr*Math.sin(a)).toFixed(1)}`;});
+      g.appendChild(svgNode('polygon',{points:pts.join(' '),fill:'none',stroke:'#8893A6','stroke-width':1.2}));
+    } else {
+      sym.textContent = n.local==='exclusiveGateway'?'×': n.local==='parallelGateway'?'+': n.local==='inclusiveGateway'?'○':'◇';
+      g.appendChild(sym);
+    }
   } else if(box.kind==='start'||box.kind==='end'||box.kind==='intermediate'){
     const r=box.w/2;
     g.appendChild(svgNode('circle',{cx:c.x,cy:c.y,r,
@@ -1339,7 +1383,7 @@ function renderNode(n,box){
       'stroke-width': box.kind==='end'?2.4:(n.enh?2:1.5)}));
     if(box.kind==='intermediate') g.appendChild(svgNode('circle',{cx:c.x,cy:c.y,r:r-3.5,fill:'none',stroke:'#3C4658','stroke-width':1}));
     if(n.eventDefs && n.eventDefs.length){
-      const sym=svgNode('text',{x:c.x,y:c.y+4,'text-anchor':'middle',fill:'#8893A6','font-size':12});
+      const sym=svgNode('text',{x:c.x,y:c.y+5,'text-anchor':'middle',fill:'#B8C0CF','font-size':14});
       sym.textContent = /message/i.test(n.eventDefs[0])?'✉': /timer/i.test(n.eventDefs[0])?'⏱':/signal/i.test(n.eventDefs[0])?'▲':/error/i.test(n.eventDefs[0])?'⚡':'◆';
       g.appendChild(sym);
     }
@@ -1373,8 +1417,9 @@ function renderNode(n,box){
         {fill:'#C8CFDC','font-size':11.5,'font-family':'ui-sans-serif,system-ui'});
     }
   } else if(n.name){
-    const lines=wrapText(n.name, 18);
-    multilineLabel(g, lines, c.x, box.y+box.h+13, 12,
+    const lines=wrapText(n.name, 22);
+    // above the diamond: split branches leave from the bottom vertex
+    multilineLabel(g, lines, c.x, box.y-6-(lines.length-1)*12, 12,
       {fill:'#9AA3B5','font-size':10.5,'font-family':'ui-sans-serif,system-ui'});
   }
 
@@ -1444,11 +1489,14 @@ function multilineLabel(parent,lines,x,topY,lineH,attrs){
 /* pick a point along the edge that doesn't sit on top of any node box,
    as close as possible to the preferred fraction (keeps labels readable
    without covering elements) */
-function clearLabelPoint(pts, boxes, preferFrac){
-  const inside=p=>{ for(const b of boxes.values()){
-    if(p.x>b.x-3&&p.x<b.x+b.w+3&&p.y>b.y-3&&p.y<b.y+b.h+3) return true; } return false; };
+function clearLabelPoint(pts, boxes, preferFrac, w, taken){
+  // the whole chip (w × 17) must clear every node box and every chip placed so far
+  const hw=(w||18)/2+2, hh=10;
+  const hit=(p,b)=>p.x+hw>b.x-3&&p.x-hw<b.x+b.w+3&&p.y+hh>b.y-3&&p.y-hh<b.y+b.h+3;
+  const inside=p=>{ for(const b of boxes.values()) if(hit(p,b)) return true;
+    for(const b of (taken||[])) if(hit(p,b)) return true; return false; };
   let best=null, bestScore=Infinity;
-  for(let f=0.08; f<=0.92; f+=0.035){
+  for(let f=0.06; f<=0.94; f+=0.02){
     const p=pointAtFrac(pts,f);
     if(inside(p)) continue;
     const score=Math.abs(f-preferFrac);
@@ -1523,14 +1571,18 @@ function highlightSelection(){ /* handled in renderNode via STATE.selectedId */ 
    TOKEN SIMULATOR
    =================================================================== */
 function startNodes(m){
+  // one token per process, at its first start event; further start events are
+  // alternative triggers (e.g. "withdraw request") and are listed, not fired
   const starts=[...m.nodesById.values()].filter(n=>n.local==='startEvent');
-  if(starts.length) return starts;
+  if(starts.length){ const seen=new Set(); return starts.filter(n=>!seen.has(n.processId)&&seen.add(n.processId)); }
   return [...m.nodesById.values()].filter(n=>n.incoming.length===0);
 }
 function resetSim(silent){
   STATE.tokens=[]; STATE.tokenSeq=0; STATE.pending=null; pauseRun();
   for(const s of startNodes(STATE.model)) STATE.tokens.push({id:++STATE.tokenSeq, at:s.id});
-  if(!silent){ STATE.log=[]; logMsg('sys','sys','simulation reset — '+STATE.tokens.length+' token(s) at start'); }
+  if(!silent){ STATE.log=[]; logMsg('sys','sys','simulation reset — '+STATE.tokens.length+' token(s) at start');
+    const alt=[...STATE.model.nodesById.values()].filter(n=>n.local==='startEvent'&&!STATE.tokens.some(t=>t.at===n.id));
+    if(alt.length) logMsg('sys','sys','alternative start event(s) not fired: '+alt.map(label).join(', ')); }
   renderTokens(); renderLog();
 }
 function nodeById(id){return STATE.model.nodesById.get(id);}
@@ -1551,7 +1603,7 @@ function decisionFor(tok){
   const n=nodeById(tok.at); if(!n) return null;
   const outs=outFlows(n);
   const opts=[];
-  const isExclusive = n.local==='exclusiveGateway'||n.local==='inclusiveGateway';
+  const isExclusive = n.local==='exclusiveGateway'||n.local==='inclusiveGateway'||n.local==='eventBasedGateway';
   if(isExclusive && outs.length>1){
     outs.forEach(f=>opts.push({kind:'flow', label:f.name||'', target:f.targetRef, flow:f}));
   } else {
@@ -1588,7 +1640,7 @@ function step(){
     const n=nodeById(tok.at); if(!n){ continue; }
     const outs=outFlows(n);
     if(outs.length===0){ logMsg('done','✓',`token ${tok.id} completed at ${label(n)}`); continue; }
-    const isExclusive = n.local==='exclusiveGateway'||n.local==='inclusiveGateway';
+    const isExclusive = n.local==='exclusiveGateway'||n.local==='inclusiveGateway'||n.local==='eventBasedGateway';
     if(n.local==='parallelGateway' && outs.length>1){
       for(const f of outs){ placeToken(next,++STATE.tokenSeq,f.targetRef); movedEnhanced=enhEnter(f.targetRef)||movedEnhanced; }
       logMsg('enter','⑂',`parallel fork at ${label(n)} → ${outs.length} tokens`);
@@ -1677,7 +1729,8 @@ function showBranchPicker(node,opts){
     'box-shadow:0 10px 30px rgba(0,0,0,.5);max-width:560px';
   const h=el('div'); h.style.cssText='font-family:var(--font-mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--escal);margin-bottom:8px';
   const hasB=opts.some(o=>o.kind==='boundary');
-  h.textContent=`${hasB?'path':'branch'} · ${node.enh?(node.enh.determinism==='nondeterministic'?'AI ':'Program '):''}${hasB?'':'gateway · '}${label(node)}`;
+  const evGw=node.local==='eventBasedGateway';
+  h.textContent=evGw?'which event happens first?':`${hasB?'path':'branch'} · ${node.enh?(node.enh.determinism==='nondeterministic'?'AI ':'Program '):''}${hasB?'':'gateway · '}${label(node)}`;
   div.appendChild(h);
   const row=el('div'); row.style.cssText='display:flex;gap:7px;flex-wrap:wrap';
   opts.forEach(o=>{
@@ -1775,6 +1828,11 @@ function renderInspector(){
     if(pol&&pol.irreversible.val){const c=el('span','chip irrev');c.textContent='irreversible';chips.appendChild(c);}
     if(pol&&pol.audited.val){const c=el('span','chip audit');c.textContent='audited';chips.appendChild(c);}
     head.appendChild(chips);
+  }
+  if(STEP_TYPES.has(n.local)){
+    const acts=el('div','insp-actions'); const b=el('button','btn ghost');
+    b.textContent='⎙ Step one-pager (PDF)'; b.title='What, who, actions, inputs, outputs and AI guardrails for this step, on one printable page';
+    b.onclick=()=>runTool('onepager'); acts.appendChild(b); head.appendChild(acts);
   }
   body.appendChild(head);
 
@@ -2028,6 +2086,358 @@ function renderLog(){
   body.scrollTop=body.scrollHeight;
 }
 
+
+/* ===================================================================
+   TOOLS — in-Bench versions of the tools/ scripts
+   Policy report (resolve_policy.py) · layout check (check_layout.py) ·
+   DI export (add_bpmndi.py) · 1.0→1.1 migration · per-step one-pagers
+   =================================================================== */
+const STEP_TYPES=new Set([...TASK_TYPES,...SUBPROC_TYPES]);
+const TYPE_LABEL={userTask:'User task',manualTask:'Manual task',serviceTask:'Service task',scriptTask:'Script task',
+  businessRuleTask:'Business-rule task',sendTask:'Send task',receiveTask:'Receive task',task:'Task',subProcess:'Sub-process',
+  callActivity:'Call activity',transaction:'Transaction',startEvent:'Start event',endEvent:'End event',
+  intermediateCatchEvent:'Catch event',intermediateThrowEvent:'Throw event',boundaryEvent:'Boundary event',
+  exclusiveGateway:'Decision',parallelGateway:'Parallel split/join',inclusiveGateway:'Inclusive gateway',eventBasedGateway:'Wait for first event'};
+const SCOPE_WORD={participant:'pool',lane:'lane',element:'step',none:'—'};
+
+function download(name,text,type){
+  const a=el('a'); a.href=URL.createObjectURL(new Blob([text],{type:type||'text/plain'}));
+  a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);
+}
+function baseName(){ return (STATE.srcName||'model').replace(/\s*\(.*\)\s*$/,'').replace(/\.(bpmn|xml|bpmnx)$/i,'').replace(/[^\w.-]+/g,'_'); }
+function elById(id){
+  const m=STATE.model; if(!m._elById){ m._elById=new Map();
+    for(const e of m.defs.getElementsByTagName('*')){ const i=e.getAttribute('id'); if(i) m._elById.set(i,e); } }
+  return m._elById.get(id);
+}
+function docOf(id){ const e=elById(id); const d=e&&kid(e,BPMN,'documentation'); return d?txt(d):''; }
+function performer(n){
+  if(!n.enh) return (n.local==='userTask'||n.local==='manualTask')?'Human':'Standard';
+  return n.enh.determinism==='deterministic'?'Program':'AI';
+}
+function refName(id){
+  const m=STATE.model;
+  if(m.nodesById.has(id)) return label(m.nodesById.get(id));
+  if(m.participantsById.has(id)) return m.participantsById.get(id).name||id;
+  if(m.lanesById.has(id)) return m.lanesById.get(id).name||id;
+  return id;
+}
+function poolOf(id){
+  const m=STATE.model; if(m.participantsById.has(id)) return m.participantsById.get(id).name||id;
+  const n=m.nodesById.get(id); const p=n&&n.participantId&&m.participantsById.get(n.participantId); return p?(p.name||p.id):'';
+}
+// neighbours, walking through gateways and unnamed events so a brief names real work
+function neighbours(nid,forward,branch,seen){
+  seen=seen||new Set(); const m=STATE.model, n=m.nodesById.get(nid), out=[]; if(!n) return out;
+  for(const fid of (forward?n.outgoing:n.incoming)){
+    const f=m.flowsById.get(fid); if(!f) continue;
+    const nx=forward?f.targetRef:f.sourceRef, lab=branch||f.name||null;
+    if(seen.has(nx)) continue; seen.add(nx);
+    const nn=m.nodesById.get(nx); if(!nn) continue;
+    const pass=/Gateway$/.test(nn.local)||(/^intermediate(Catch|Throw)Event$/.test(nn.local)&&!nn.name);
+    if(pass) out.push(...neighbours(nx,forward,lab,seen)); else out.push({id:nx,label:lab});
+  }
+  return out;
+}
+
+/* ---------- policy report (resolve_policy.py) ---------- */
+function policyRows(){
+  const m=STATE.model; if(!m) return [];
+  return [...m.nodesById.values()].filter(n=>n.enh).map(n=>{
+    const p=effectivePolicy(m,n);
+    return {id:n.id,name:n.name,determinism:n.enh.determinism,kind:performer(n),
+      chain:p.chain.map(c=>`${c.scope}:${(c.owner&&c.owner.id)||''}`),
+      toolAllow:p.toolAllow.map(t=>[t.ref,t.from]), toolDeny:p.toolDeny.map(t=>[t.ref,t.from]),
+      overridden:p.overridden, constraints:p.constraints.map(c=>[c.type||'',c.text,c.from]),
+      confidenceThreshold:[p.confidenceThreshold.val,p.confidenceThreshold.from], maxSteps:[p.maxSteps.val,p.maxSteps.from],
+      timeBudget:[p.timeBudget.val,p.timeBudget.from], retryPolicy:[p.retryPolicy.val,p.retryPolicy.from],
+      audited:[p.audited.val,p.audited.from], irreversible:p.irreversible.val};
+  });
+}
+function policyText(){
+  const rows=policyRows(), f=xs=>xs.map(([v,s])=>`${v} <${s}>`).join(', ')||'-';
+  const L=[`BPMNx ${STATE.model.bpmnxVersion} effective-policy resolution: ${STATE.srcName||'model'}`,'='.repeat(72)];
+  for(const r of rows){
+    L.push('',`* ${r.name||r.id}  (id=${r.id}, ${r.kind})`,`   scope chain   : ${r.chain.join(' -> ')||'-'}`,
+      `   tools allowed : ${f(r.toolAllow)}`,`   tools denied  : ${f(r.toolDeny)}`);
+    r.overridden.forEach(o=>L.push(`   OVERRIDDEN    : ${o.ref} (allowed at ${o.allowedBy}, denied at ${o.deniedBy})`));
+    [['confidenceThreshold','confidence   '],['maxSteps','max steps    '],['timeBudget','time budget  '],['retryPolicy','retry policy ']]
+      .forEach(([k,lab])=>{ const [v,s]=r[k]; if(v!=null) L.push(`   ${lab} : ${v} <${s}>`); });
+    L.push(`   audited       : ${r.audited[0]?`true <${r.audited[1]}>`:'false'}`);
+    if(r.irreversible) L.push('   irreversible  : true (human approval required before side effect)');
+    if(r.constraints.length){ L.push('   constraints   :'); r.constraints.forEach(([t,x,s])=>L.push(`      [${t}] ${x} <${s}>`)); }
+  }
+  L.push('','Provenance in <angle brackets> is the scope that set the effective value.');
+  return L.join('\n')+'\n';
+}
+function renderPolicyPanel(){
+  const body=$('#policyBody'); if(!body) return; body.textContent='';
+  const rows=policyRows(); $('#pCount').textContent=String(rows.length);
+  if(!STATE.model){ return; }
+  const bar=el('div','ptool');
+  bar.innerHTML=`<span>${rows.length} enhanced element${rows.length===1?'':'s'} · effective envelope per §6, provenance in [brackets]</span><span class="spacer"></span>`;
+  [['.txt','policyTxt'],['.json','policyJson']].forEach(([t,a])=>{const b=el('button','btn ghost'); b.textContent='Export '+t; b.onclick=()=>runTool(a); bar.appendChild(b);});
+  body.appendChild(bar);
+  if(!rows.length){ const e=el('div','vrow'); e.innerHTML='<div class="vmsg" style="color:var(--muted)">No enhanced elements.</div>'; body.appendChild(e); return; }
+  const fx=xs=>xs.map(([v,s])=>`${esc(v)} <span class="prov">[${esc(s)}]</span>`).join(', ');
+  for(const r of rows){
+    const row=el('div','vrow');
+    const sev=el('div','sev '+(r.overridden.length?'error':'ok')); sev.textContent=r.kind; row.appendChild(sev);
+    const bits=[];
+    if(r.toolAllow.length) bits.push('allow '+fx(r.toolAllow));
+    if(r.toolDeny.length) bits.push('deny '+fx(r.toolDeny));
+    r.overridden.forEach(o=>bits.push(`<b style="color:var(--deny)">overridden ${esc(o.ref)}</b>`));
+    [['confidenceThreshold','conf ≥'],['maxSteps','max steps'],['timeBudget','time'],['retryPolicy','retry']].forEach(([k,l])=>{
+      const [v,s]=r[k]; if(v!=null) bits.push(`${l} ${esc(v)} <span class="prov">[${esc(s)}]</span>`); });
+    if(r.audited[0]) bits.push(`audited <span class="prov">[${esc(r.audited[1])}]</span>`);
+    if(r.irreversible) bits.push('<b style="color:var(--irrev)">irreversible</b>');
+    if(r.constraints.length) bits.push(`${r.constraints.length} constraint${r.constraints.length>1?'s':''}`);
+    const msg=el('div','vmsg');
+    msg.innerHTML=`<b>${esc(r.name||r.id)}</b> <span class="prov">${esc(r.chain.map(c=>c.split(':')[0]).join(' → '))}</span><br>${bits.join(' · ')||'<span style="color:var(--faint)">no envelope values</span>'}`;
+    row.appendChild(msg);
+    const ref=el('div','vref'); ref.textContent=trim(r.id,18); ref.onclick=()=>select(r.id); row.appendChild(ref);
+    body.appendChild(row);
+  }
+}
+
+/* ---------- layout check (check_layout.py) ---------- */
+function layoutCheck(){
+  const m=STATE.model, d=STATE.diag; if(!m||!d) return null;
+  const shapes=new Map(); for(const [id,b] of d.boxes) shapes.set(id,b);
+  const attached=new Map(); for(const n of m.nodesById.values()) if(n.local==='boundaryEvent') attached.set(n.id,n.attachedToRef);
+  const edges=[];
+  d.edges.forEach(e=>edges.push({id:e.id,s:e.from,t:e.to,pts:e.pts}));
+  d.mfEdges.forEach(e=>{const mf=m.messageFlows.find(x=>x.id===e.id); if(mf) edges.push({id:e.id,s:mf.sourceRef,t:mf.targetRef,pts:e.pts});});
+  const through=[],overlap=[],touch=[],cross=[],covered=[];
+  const segs=p=>p.slice(1).map((q,i)=>[p[i],q]);
+  const R=p=>Math.round(p.x)+','+Math.round(p.y);
+  const sharedEnd=(p1,p2)=>{const a=new Set([R(p1[0]),R(p1[p1.length-1])]); return a.has(R(p2[0]))||a.has(R(p2[p2.length-1]));};
+  for(const e of edges){
+    const skip=new Set([e.s,e.t,attached.get(e.s),attached.get(e.t)]);
+    for(const [a,b] of segs(e.pts)){
+      const lx=Math.min(a.x,b.x),hx=Math.max(a.x,b.x),ly=Math.min(a.y,b.y),hy=Math.max(a.y,b.y);
+      for(const [k,s] of shapes){
+        if(skip.has(k)||skip.has(attached.get(k))&&(attached.get(k)===e.s||attached.get(k)===e.t)) continue;
+        if(lx<s.x+s.w-2&&hx>s.x+2&&ly<s.y+s.h-2&&hy>s.y+2){ through.push([e.id,k]); }
+      }
+    }
+  }
+  for(let i=0;i<edges.length;i++) for(let j=i+1;j<edges.length;j++){
+    const E1=edges[i],E2=edges[j];
+    for(const [a,b] of segs(E1.pts)) for(const [c,dd] of segs(E2.pts)){
+      const v1=Math.abs(a.x-b.x)<.5,v2=Math.abs(c.x-dd.x)<.5,h1=Math.abs(a.y-b.y)<.5,h2=Math.abs(c.y-dd.y)<.5;
+      const ov=(p0,p1,q0,q1)=>Math.min(Math.max(p0,p1),Math.max(q0,q1))-Math.max(Math.min(p0,p1),Math.min(q0,q1));
+      if(v1&&v2&&Math.abs(a.x-c.x)<.5){ const o=ov(a.y,b.y,c.y,dd.y);
+        if(o>2) overlap.push([E1.id,E2.id]); else if(o>-4&&!sharedEnd(E1.pts,E2.pts)) touch.push([E1.id,E2.id]); }
+      else if(h1&&h2&&Math.abs(a.y-c.y)<.5){ const o=ov(a.x,b.x,c.x,dd.x);
+        if(o>2) overlap.push([E1.id,E2.id]); else if(o>-4&&!sharedEnd(E1.pts,E2.pts)) touch.push([E1.id,E2.id]); }
+      else if((v1&&h2)||(h1&&v2)){
+        const [V,H]=v1?[[a,b],[c,dd]]:[[c,dd],[a,b]];
+        const vx=V[0].x,vy0=Math.min(V[0].y,V[1].y),vy1=Math.max(V[0].y,V[1].y),hy=H[0].y,hx0=Math.min(H[0].x,H[1].x),hx1=Math.max(H[0].x,H[1].x);
+        if(hx0+1<vx&&vx<hx1-1&&vy0+1<hy&&hy<vy1-1) cross.push([E1.id,E2.id]);
+      }
+    }
+  }
+  for(const [b,host] of attached){
+    const hn=m.nodesById.get(host), hs=shapes.get(host), bs=shapes.get(b);
+    if(hn&&hn.enh&&hs&&bs&&bs.x<hs.x+hs.w-3&&hs.x+hs.w-3<bs.x+bs.w&&bs.y<hs.y+hs.h-3&&hs.y+hs.h-3<bs.y+bs.h) covered.push([host,b]);
+  }
+  const uniq=a=>{const s=new Set();return a.filter(x=>{const k=x.join('|');if(s.has(k))return false;s.add(k);return true;});};
+  return {through:uniq(through),overlap:uniq(overlap),touch:uniq(touch),cross:uniq(cross),covered:uniq(covered)};
+}
+function renderLayoutPanel(){
+  const body=$('#layoutBody'); if(!body) return; body.textContent='';
+  const r=layoutCheck(); const yc=$('#yCount');
+  if(!r){ yc.textContent='0'; yc.className='count'; return; }
+  const bad=r.through.length+r.overlap.length+r.touch.length;
+  yc.textContent=String(bad||r.cross.length); yc.className='count'+(bad?' err':(r.covered.length?' warn':''));
+  const bar=el('div','ptool');
+  bar.innerHTML=`<span>through <b>${r.through.length}</b> · overlap <b>${r.overlap.length}</b> · touch <b>${r.touch.length}</b> · cross <b>${r.cross.length}</b> (drawn with hops) · covered badges <b>${r.covered.length}</b></span><span class="spacer"></span>`;
+  const b=el('button','btn ghost'); b.textContent='Save .bpmn with layout'; b.onclick=()=>runTool('saveDI'); bar.appendChild(b);
+  body.appendChild(bar);
+  const DESC={through:'line passes through a shape that is not one of its endpoints',overlap:'two lines drawn on top of each other',
+    touch:'two lines meet end-to-end and read as one',covered:'boundary event covers the enhanced badge',cross:'lines cross'};
+  const add=(kind,sev,a,b2)=>{
+    const row=el('div','vrow');
+    const sv=el('div','sev '+sev); sv.textContent=kind; row.appendChild(sv);
+    const msg=el('div','vmsg'); msg.innerHTML=`<b>${esc(refName(a)||a)}</b> × <b>${esc(refName(b2)||b2)}</b> <span class="prov">${DESC[kind]}</span>`; row.appendChild(msg);
+    [a,b2].forEach(id=>{const ref=el('div','vref'); ref.textContent=trim(id,14);
+      ref.onclick=()=>{ if(STATE.model.nodesById.has(id)) select(id); else selectEdge(id); }; row.appendChild(ref);});
+    body.appendChild(row);
+  };
+  r.through.forEach(x=>add('through','error',...x)); r.overlap.forEach(x=>add('overlap','error',...x));
+  r.touch.forEach(x=>add('touch','error',...x)); r.covered.forEach(x=>add('covered','warning',...x));
+  if(!bad&&!r.covered.length){ const e=el('div','vrow'); e.innerHTML='<div class="vmsg" style="color:var(--muted)">Clean: no line runs through a shape, overlaps or touches another line.</div>'; body.appendChild(e); }
+}
+
+/* ---------- DI export (add_bpmndi.py) and migration ---------- */
+function exportWithDI(){
+  const m=STATE.model, d=STATE.diag;
+  const doc=new DOMParser().parseFromString(STATE.srcText,'application/xml'), defs=doc.documentElement;
+  [...defs.getElementsByTagNameNS(DI,'BPMNDiagram')].forEach(x=>x.remove());
+  const E=(ns,q,attrs)=>{const e=doc.createElementNS(ns,q); for(const k in attrs||{}) e.setAttribute(k,attrs[k]); return e;};
+  const r=v=>String(Math.round(v));
+  const dia=E(DI,'bpmndi:BPMNDiagram',{id:'BPMNDiagram_1'});
+  const plane=E(DI,'bpmndi:BPMNPlane',{id:'BPMNPlane_1',bpmnElement:m.collaborationId||[...m.processesById.keys()][0]||''});
+  dia.appendChild(plane);
+  const shape=(id,b,horiz)=>{const s=E(DI,'bpmndi:BPMNShape',{id:id+'_di',bpmnElement:id}); if(horiz) s.setAttribute('isHorizontal','true');
+    s.appendChild(E(DC,'dc:Bounds',{x:r(b.x),y:r(b.y),width:r(b.w),height:r(b.h)})); plane.appendChild(s);};
+  d.pools.forEach(p=>shape(p.id,p,true)); d.lanes.forEach(l=>shape(l.id,l,true));
+  for(const [id,b] of d.boxes) shape(id,b,false);
+  d.edges.concat(d.mfEdges).forEach(e=>{const x=E(DI,'bpmndi:BPMNEdge',{id:e.id+'_di',bpmnElement:e.id});
+    e.pts.forEach(p=>x.appendChild(E(DIW,'di:waypoint',{x:r(p.x),y:r(p.y)}))); plane.appendChild(x);});
+  defs.appendChild(dia);
+  let out=new XMLSerializer().serializeToString(doc);
+  if(!/^<\?xml/.test(out)) out='<?xml version="1.0" encoding="UTF-8"?>\n'+out;
+  download(baseName()+'.layout.bpmn',out,'application/xml');
+  logMsg('sys','sys',`exported ${baseName()}.layout.bpmn with ${d.boxes.size} shapes and ${d.edges.length+d.mfEdges.length} edges`); renderLog();
+}
+function migrate10to11(text){   // port of tools/migrate_1_0_to_1_1.py (spec §9)
+  const prefixes=new Set([...text.matchAll(new RegExp('xmlns:([A-Za-z_][\\w.-]*)\\s*=\\s*["\']'+BPMNX_NS10.replace(/[.\/]/g,'\\$&'),'g'))].map(x=>x[1]));
+  text=text.split(BPMNX_NS10).join(BPMNX_NS11);
+  return text.replace(/(<([A-Za-z_][\w.-]*):(?:enhancement|laneEnhancement|participantEnhancement)\b[^>]*?\bversion\s*=\s*)(["'])1\.0\3/g,
+    (all,head,p,q)=>prefixes.has(p)?head+q+'1.1'+q:all);
+}
+
+/* ---------- per-step one-pager ---------- */
+const OP_CSS=`@page{size:Letter;margin:.45in}*{box-sizing:border-box}
+body{font-family:'Segoe UI',Inter,Helvetica,Arial,sans-serif;color:#111827;font-size:9.2pt;line-height:1.38;margin:0;background:#fff}
+section.page{break-after:page}section.page:last-child{break-after:auto}
+@media screen{body{background:#E5E7EB}section.page{background:#fff;width:8.5in;min-height:11in;margin:16px auto;padding:.45in;box-shadow:0 2px 10px rgba(0,0,0,.15)}}
+.hd{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #1F2A44;padding-bottom:6px;margin-bottom:10px}
+h1{font-size:16pt;color:#1F2A44;margin:0;font-weight:650}.sub{color:#6B7280;font-size:8.4pt;margin-top:2px}
+code{font-family:Consolas,monospace;color:#4B5563;font-size:.95em}.rhs{text-align:right;color:#6B7280;font-size:8pt}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
+.tile{background:#F8F9FB;border:1px solid #E3E6EB;border-radius:4px;padding:6px 8px}
+.lbl{text-transform:uppercase;font-size:7pt;letter-spacing:.05em;color:#1F2A44;font-weight:700}
+.pill{display:inline-block;margin-top:3px;padding:1px 8px;border-radius:999px;font-size:8pt;font-weight:600}
+.g{background:#DCF5E8;color:#0E8A4F}.a{background:#FEF3C7;color:#B45309}.b{background:#DBEAFE;color:#1D4ED8}
+.n{background:#EEF0F3;color:#4B5563}.v{background:#EDE9FE;color:#6D28D9}.r{background:#FEE2E2;color:#B91C1C}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{border:1px solid #E3E6EB;border-radius:4px;padding:7px 9px;margin-bottom:8px;break-inside:avoid}
+.card h2{margin:0 0 5px;text-transform:uppercase;font-size:7.6pt;letter-spacing:.05em;color:#1F2A44}
+.card h2 small{text-transform:none;letter-spacing:0;color:#6B7280;font-weight:400}
+table.f{width:100%;border-collapse:collapse}table.f td{border-top:1px solid #E5E7EB;padding:3px 6px;vertical-align:top}
+table.f tr:first-child td{border-top:0}table.f td.k{width:32%;background:#F1F3F6;color:#1F2A44;font-weight:600;font-size:8.2pt}
+.lead{border-left:3px solid #374151;padding-left:8px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.tag{white-space:nowrap}li,td{overflow-wrap:anywhere}
+ul{margin:0;padding-left:15px}li{margin:1px 0}.muted{color:#6B7280}.empty{color:#9CA3AF;font-style:italic}
+.tag{font-size:7pt;color:#6B7280;border:1px solid #E3E6EB;border-radius:3px;padding:0 4px;margin-left:4px;white-space:nowrap}
+.prompt{background:#F8F9FB;border:1px dashed #CBD2DC;border-radius:4px;padding:5px 7px;font-size:8.4pt;white-space:pre-wrap;margin:4px 0 0}
+.chain{font-size:8pt;color:#4B5563;margin-bottom:4px}.chain b{color:#1F2A44}
+.ft{display:flex;justify-content:space-between;color:#9CA3AF;font-size:7.4pt;border-top:1px solid #E5E7EB;padding-top:4px;margin-top:4px}
+section.dense{font-size:8.3pt;line-height:1.3}section.dense .card{padding:5px 8px;margin-bottom:6px}section.dense .tiles{margin-bottom:6px}
+section.dense2{font-size:7.6pt;line-height:1.25}section.dense2 .prompt{font-size:7.4pt}`;
+// keep every brief on one Letter page: compact sections that overflow (runs in the printed document)
+const OP_FIT=`<script>(function(){var H=11*96;document.querySelectorAll('section.page').forEach(function(s){
+if(s.scrollHeight>H+2)s.classList.add('dense');if(s.scrollHeight>H+2)s.classList.add('dense2');});})();<\/script>`;
+
+function humanDur(d){
+  const m=/^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(String(d||'').trim()); if(!m||d==='P'||d==='PT') return d;
+  const u=[[m[1],'week'],[m[2],'day'],[m[3],'hour'],[m[4],'min'],[m[5],'sec']].filter(x=>x[0]).map(([v,w])=>`${v} ${w}${+v>1&&w!=='min'&&w!=='sec'?'s':''}`);
+  return u.join(' ')||d;
+}
+function humanKey(k){ const t=String(k).replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]+/g,' ').toLowerCase(); return t.charAt(0).toUpperCase()+t.slice(1); }
+function lcFirst(s){ s=String(s||''); return /^[A-Z][a-z]/.test(s)?s.charAt(0).toLowerCase()+s.slice(1):s; }
+function onePagerSection(nid){
+  const m=STATE.model, n=m.nodesById.get(nid), enh=n.enh||{}, agent=enh.agent||{};
+  const kind=performer(n), pol=effectivePolicy(m,n), docu=docOf(nid);
+  const part=n.participantId&&m.participantsById.get(n.participantId), pool=part?(part.name||part.id):'';
+  const lanes=(n.laneIds||[]).map(l=>m.lanesById.get(l)).filter(Boolean).map(l=>l.name||l.id), lane=lanes[lanes.length-1]||'—';
+  const props={}; (enh.properties||[]).forEach(p=>props[p.name]=p.value);
+  const tg=(t,s)=>`${esc(t)}<span class="tag">${SCOPE_WORD[s]||esc(s)}</span>`;
+  const li=(xs,empty)=>xs.length?'<ul>'+xs.map(x=>`<li>${x}</li>`).join('')+'</ul>':`<div class="empty">${esc(empty||'None.')}</div>`;
+  let sla=props.sla||((enh.escalations||[]).find(e=>e.sla)||{}).sla||null;
+  if(!sla){ const mm=/SLA:?\s*([^.;]+)/.exec(docu); if(mm) sla=mm[1].trim(); }
+  const tone={Human:'b',AI:'v',Program:'g',Standard:'n'}[kind];
+  const guardOn=pol.chain.length&&(kind==='AI'||kind==='Program');
+  const tiles=[['Performed by',`<span class="pill ${tone}">● ${kind}</span>`],
+    ['Owner lane',`<div style="margin-top:3px;font-weight:600">${esc(lane)}</div>`],
+    ['AI guardrails',guardOn?'<span class="pill g">● Enforced</span>':(kind==='AI'||kind==='Program')?'<span class="pill a">● None declared</span>':'<span class="pill n">● Not applicable</span>'],
+    ['SLA / time box',`<div style="margin-top:3px">${sla?esc(humanDur(sla)):'<span class="empty">Not stated</span>'}</div>`]];
+  const facts=[['Step',`${esc(label(n))} <span class="muted">· <code>${esc(nid)}</code></span>`],
+    ['BPMN type',esc(TYPE_LABEL[n.local]||n.local)],['Pool',esc(pool||'—')],['Lane',esc(lanes.join(' › ')||'—')]];
+  if(n.enh) facts.push(['Determinism',esc(enh.determinism||'—')]);
+  if(agent.role||agent.modelClass) facts.push(['Agent',esc([agent.role,agent.modelClass].filter(Boolean).join(' · '))]);
+  for(const k in props) if(k!=='sla') facts.push([esc(humanKey(k)),esc(props[k])]);
+  let actions=docu?`<p class="lead">${esc(docu)}</p>`:'<div class="empty">No documentation on this step.</div>';
+  if(agent.systemPrompt) actions+=`<div class="lbl" style="margin-top:6px">AI instructions (system prompt)</div><div class="prompt">${esc(agent.systemPrompt)}</div>`;
+  const inMsgs=m.messageFlows.filter(f=>f.targetRef===nid), outMsgs=m.messageFlows.filter(f=>f.sourceRef===nid);
+  const ins=neighbours(nid,false).map(x=>`From <b>${esc(refName(x.id))}</b>`+(x.label?` <span class="muted">(${esc(x.label)})</span>`:''))
+    .concat(inMsgs.map(f=>`Message <b>${esc(f.name||'')}</b> from ${esc(poolOf(f.sourceRef)||refName(f.sourceRef))}`));
+  if(agent.inputContract) ins.push(`<b>Input contract:</b> ${esc(agent.inputContract)}`);
+  const outs=neighbours(nid,true).map(x=>`To <b>${esc(refName(x.id))}</b>`+(x.label?` <span class="muted">when “${esc(x.label)}”</span>`:''))
+    .concat(outMsgs.map(f=>`Message <b>${esc(f.name||'')}</b> to ${esc(poolOf(f.targetRef)||refName(f.targetRef))}`));
+  if(agent.outputContract) outs.push(`<b>Output contract:</b> ${esc(agent.outputContract)}`);
+  for(const b of m.nodesById.values()) if(b.attachedToRef===nid)
+    outs.push(`<b>Exception</b> “${esc(b.name||b.local)}” → ${esc(neighbours(b.id,true).map(x=>refName(x.id)).join(', ')||'—')}`);
+  let guard;
+  if(pol.chain.length){
+    const g=[`<div class="chain">Scope chain (outer → inner; inner scopes may only tighten): ${pol.chain.map(c=>`<b>${SCOPE_WORD[c.scope]}</b> ${esc(ownerName(c))}`).join(' → ')}</div>`];
+    const rows=[];
+    if(pol.toolAllow.length) rows.push(['Tools allowed',pol.toolAllow.map(t=>tg(t.ref,t.from)).join(', ')]);
+    if(pol.toolDeny.length) rows.push(['Tools denied',pol.toolDeny.map(t=>tg(t.ref,t.from)).join(', ')]);
+    if(pol.overridden.length) rows.push(['Overridden allows',pol.overridden.map(o=>`${esc(o.ref)} (allowed at ${o.allowedBy}, denied at ${o.deniedBy})`).join(', ')]);
+    const lim=[];
+    if(pol.confidenceThreshold.val!=null) lim.push(tg('confidence ≥ '+pol.confidenceThreshold.val,pol.confidenceThreshold.from));
+    if(pol.maxSteps.val!=null) lim.push(tg('max '+pol.maxSteps.val+' steps',pol.maxSteps.from));
+    if(pol.timeBudget.val) lim.push(tg('time budget '+humanDur(pol.timeBudget.val),pol.timeBudget.from));
+    if(pol.retryPolicy.val) lim.push(tg('retry '+pol.retryPolicy.val,pol.retryPolicy.from));
+    if(pol.audited.val) lim.push(tg('audited',pol.audited.from));
+    if(pol.irreversible.val) lim.push(tg('IRREVERSIBLE: human approval upstream','element'));
+    if(lim.length) rows.push(['Limits',lim.join(' · ')]);
+    if(rows.length) g.push('<table class="f">'+rows.map(([k,v])=>`<tr><td class="k">${k}</td><td>${v}</td></tr>`).join('')+'</table>');
+    if(pol.constraints.length) g.push('<div class="lbl" style="margin-top:6px">Constraints</div>'+li(pol.constraints.map(c=>(c.type?`<b>[${esc(c.type)}]</b> `:'')+tg(c.text,c.from))));
+    const rv=[];
+    (enh.reviews||[]).forEach(r=>rv.push(`<b>${esc(r.kind)} review</b>, max ${esc(r.maxRetries)} retries, on fail → <b>${esc(r.onFailRef?refName(r.onFailRef):'—')}</b>. <span class="muted">Criteria: ${esc(r.criteria.join('; ')||'—')}</span>`));
+    (enh.escalations||[]).forEach(e=>rv.push(`<b>Escalate</b> when ${esc(lcFirst(e.when))} → <b>${esc(e.targetRef?refName(e.targetRef):'—')}</b>${e.sla?` (SLA ${esc(humanDur(e.sla))})`:''}`));
+    if(rv.length) g.push('<div class="lbl" style="margin-top:6px">Reviews &amp; escalations</div>'+li(rv));
+    if(!n.enh) g.push('<div class="empty" style="margin-top:4px">This step is not enhanced, so the lane envelope above is shown for context only; a person performs it.</div>');
+    guard=g.join('');
+  } else guard='<div class="empty">No BPMNx envelope applies. A person performs this step under normal policy; no AI or automated program acts here.</div>';
+  const gen=new Date().toLocaleDateString('en-US',{year:'numeric',month:'short',day:'numeric'});
+  return `<section class="page"><div class="hd"><div><h1>${esc(label(n))}</h1><div class="sub">${esc(pool)} · ${esc(lane)} · <code>${esc(nid)}</code></div></div>
+<div class="rhs">Process Step Brief (One-Page)<br>Generated ${gen}</div></div>
+<div class="tiles">${tiles.map(([k,v])=>`<div class="tile"><div class="lbl">${k}</div>${v}</div>`).join('')}</div>
+<div class="cols"><div>
+<div class="card"><h2>What &amp; who</h2><table class="f">${facts.map(([k,v])=>`<tr><td class="k">${k}</td><td>${v}</td></tr>`).join('')}</table></div></div><div>
+<div class="card"><h2>Inputs <small>what arrives before this step</small></h2>${li(ins)}</div>
+<div class="card"><h2>Outputs <small>where the work goes next</small></h2>${li(outs,'Ends the process.')}</div></div></div>
+<div class="card"><h2>Actions <small>what the performer does</small></h2>${actions}</div>
+<div class="card"><h2>AI guardrails <small>effective envelope, BPMNx §6 · tags show the scope each rule comes from</small></h2>${guard}</div>
+<div class="ft"><span>Generated by BPMNx Bench from ${esc(STATE.srcName||'model')} · the model is the source of truth</span><span>bpmnx.org</span></div></section>`;
+}
+function stepIds(){ return [...STATE.model.nodesById.values()].filter(n=>STEP_TYPES.has(n.local)).map(n=>n.id); }
+function onePagerHtml(ids){
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(ids.length===1?label(STATE.model.nodesById.get(ids[0])):baseName()+' · step one-pagers')}</title><style>${OP_CSS}</style></head><body>${ids.map(onePagerSection).join('\n')}${OP_FIT}</body></html>`;
+}
+function printOnePagers(ids){
+  if(!ids.length){ alert('No steps to print.'); return; }
+  let f=$('#printFrame'); if(f) f.remove();
+  f=el('iframe'); f.id='printFrame'; f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  document.body.appendChild(f);
+  f.onload=()=>setTimeout(()=>{ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ download(baseName()+'-onepagers.html',onePagerHtml(ids),'text/html'); } },120);
+  f.srcdoc=onePagerHtml(ids);
+  logMsg('sys','sys',`one-pager${ids.length>1?'s':''}: ${ids.length} step${ids.length>1?'s':''} sent to print (choose “Save as PDF”)`); renderLog();
+}
+
+function runTool(t){
+  if(!STATE.model){ alert('Load a model first.'); return; }
+  if(t==='onepager'){
+    const n=STATE.selectedId&&STATE.model.nodesById.get(STATE.selectedId);
+    if(!n){ alert('Select a step on the canvas first.'); return; }
+    printOnePagers([n.id]);
+  } else if(t==='onepagers') printOnePagers(stepIds());
+  else if(t==='policyTxt') download(baseName()+'.policy.txt',policyText());
+  else if(t==='policyJson') download(baseName()+'.policy.json',JSON.stringify(policyRows(),null,2),'application/json');
+  else if(t==='saveDI') exportWithDI();
+  else if(t==='migrate'){
+    if(!STATE.model.legacy){ alert(STATE.model.mixedNs?'This file mixes the 1.0 and 1.1 namespaces; the migration rewrites the remaining 1.0 markers.':'This file already uses BPMNx 1.1; nothing to migrate.'); if(!STATE.model.mixedNs) return; }
+    const out=migrate10to11(STATE.srcText); download(baseName()+'.v1_1.bpmn',out,'application/xml');
+    loadModel(out,baseName()+'.v1_1.bpmn');
+  }
+}
+
 /* ===================================================================
    LOAD + WIRING
    =================================================================== */
@@ -2036,19 +2446,20 @@ function loadModel(xmlText, srcName){
   const m=parseModel(xmlText);
   if(!m.ok){
     STATE.model=null; STATE.diag=null; STATE.validation=[];
-    $('#canvas').textContent='';
+    $('#canvas').textContent=''; renderPolicyPanel(); renderLayoutPanel();
     const pill=$('#statusPill'); pill.className='pill err'; $('#statusText').textContent='parse error';
     const body=$('#validateBody'); body.textContent='';
     const row=el('div','vrow'); row.innerHTML=`<div class="sev error">error</div><div class="vmsg"><span class="code">PARSE</span>${esc(m.parseError||'could not parse XML')}</div>`;
     body.appendChild(row);
     return;
   }
-  STATE.model=m;
+  STATE.model=m; STATE.srcText=xmlText; STATE.srcName=srcName||'model';
   STATE.diag=computeLayout(m);
   STATE.validation=validate(m);
   STATE.selectedId=null; STATE.log=[];
   STATE.view={k:1,tx:0,ty:0};
-  renderDiagram(); renderValidation();
+  renderDiagram(); renderValidation(); renderPolicyPanel(); renderLayoutPanel();
+  const mo=$('#toolsSel option[value="migrate"]'); if(mo) mo.disabled=!(m.legacy||m.mixedNs);
   resetSim(true);
   const enhNodes=[...m.nodesById.values()].filter(n=>n.enh);
   const aiCount=enhNodes.filter(n=>n.enh.determinism==='nondeterministic').length;
@@ -2096,6 +2507,9 @@ function wire(){
       const b=$('#minBtn'); b.textContent='▾'; b.title='Minimize panel'; } };
   $('#tabValidate').addEventListener('click',()=>{ expandPanel(); switchTab('validate'); });
   $('#tabLog').addEventListener('click',()=>{ expandPanel(); switchTab('log'); });
+  $('#tabPolicy').addEventListener('click',()=>{ expandPanel(); switchTab('policy'); });
+  $('#tabLayout').addEventListener('click',()=>{ expandPanel(); switchTab('layout'); });
+  $('#toolsSel').addEventListener('change',e=>{ const v=e.target.value; e.target.value=''; if(v) runTool(v); });
   // minimize / restore the bottom panel to give the diagram more room
   $('#minBtn').addEventListener('click',()=>{
     const mainEl=document.querySelector('main');
@@ -2153,12 +2567,9 @@ function wire(){
   loadModel(samples['conformant'],'loan-review (conformant)');
 }
 function switchTab(which){
-  const v=which==='validate';
-  $('#tabValidate').classList.toggle('on',v);
-  $('#tabLog').classList.toggle('on',!v);
-  $('#validateBody').style.display=v?'':'none';
-  $('#logBody').style.display=v?'none':'';
-  if(!v) renderLog();
+  const T={validate:'Validate',policy:'Policy',layout:'Layout',log:'Log'};
+  for(const k in T){ $('#tab'+T[k]).classList.toggle('on',k===which); $('#'+k+'Body').style.display=k===which?'':'none'; }
+  if(which==='log') renderLog();
 }
 
 if(document.readyState!=='loading') wire(); else document.addEventListener('DOMContentLoaded',wire);
