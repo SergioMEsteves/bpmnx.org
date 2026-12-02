@@ -97,6 +97,37 @@
   .insp-empty{padding:40px 22px;color:var(--faint);text-align:center}
   .insp-empty .big{font-size:34px;margin-bottom:10px;opacity:.5}
   section.block{margin-top:18px}
+  /* step brief (same content as the one-pager) */
+  .brief .bgrid{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:12px;align-items:baseline}
+  .brief .bgrid .k{font-family:var(--font-mono);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+  .brief .bgrid .v{color:var(--ink)}
+  .who{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+  .who i{width:8px;height:8px;border-radius:50%;display:inline-block}
+  .who.Human i{background:var(--audit)} .who.AI i{background:var(--nondet)} .who.Program i{background:var(--det)} .who.Standard i{background:var(--faint)}
+  .bsub{font-family:var(--font-mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:13px 0 5px;font-weight:600}
+  .bdoc{font-size:12px;line-height:1.5;color:#C3CAD8;border-left:2px solid var(--line2);padding-left:9px;white-space:pre-wrap;overflow-wrap:break-word}
+  .bdoc.clamp{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+  .bmore{font-size:11px;color:var(--accent);cursor:pointer;margin-top:3px;display:inline-block}
+  .blist{list-style:none;margin:0;padding:0}
+  .blist li{display:flex;gap:7px;align-items:baseline;font-size:12px;padding:3px 0;border-top:1px solid var(--line)}
+  .blist li:first-child{border-top:0}
+  .blist .ar{color:var(--muted);font-family:var(--font-mono);flex:0 0 auto;width:12px}
+  .blist .lnk{color:var(--ink);cursor:pointer}.blist .lnk:hover{color:var(--accent);text-decoration:underline}
+  .blist .br{font-family:var(--font-mono);font-size:10.5px;color:var(--token);background:rgba(255,211,110,.08);border:1px solid rgba(255,211,110,.25);border-radius:4px;padding:0 5px;white-space:nowrap}
+  .blist .msg{color:var(--audit)} .blist .exc{color:var(--deny)} .blist .muted{color:var(--muted)}
+  .gsum{display:flex;flex-wrap:wrap;gap:5px}
+  .gsum .tool{margin:0}
+  .tool.neutral{background:var(--raised);color:var(--ink);border:1px solid var(--line2)}
+  .insp-head .chip+.chip{margin-left:6px}
+  /* canvas controls + collapsible side panel */
+  .zoombar{position:absolute;right:14px;bottom:14px;display:flex;gap:1px;background:var(--line);border:1px solid var(--line2);border-radius:8px;overflow:hidden;z-index:3}
+  .zoombar button{background:rgba(28,34,48,.96);color:var(--ink);border:0;min-width:32px;height:30px;padding:0 9px;font:500 13px var(--font-mono);cursor:pointer}
+  .zoombar button:hover{background:var(--raised2)}
+  .zoombar .zl{min-width:54px;color:var(--muted);font-size:11px}
+  .legend h4{cursor:pointer}
+  .legend.min .row{display:none} .legend.min h4{margin:0}
+  main.side-min{grid-template-columns:1fr 0}
+  main.side-min .inspector{display:none}
   section.block > .eyebrow{display:block;margin-bottom:9px}
 
   /* scope-chain resolver — the signature element */
@@ -234,7 +265,7 @@
   <div class="canvas-wrap" id="canvasWrap">
     <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
     <div class="legend" id="legend">
-      <h4>Reading the canvas</h4>
+      <h4 title="Click to collapse">Reading the canvas ▾</h4>
       <div class="row"><span class="sw" style="background:var(--nondet)"></span>AI (nondeterministic)</div>
       <div class="row"><span class="sw" style="background:var(--accent)"></span>Program (deterministic)</div>
       <div class="row"><span class="sw" style="background:var(--irrev)"></span>irreversible gate</div>
@@ -244,6 +275,14 @@
     </div>
     <div class="canvas-hint" id="canvasHint">click any element or arrow to inspect · drag a .bpmn file in</div>
     <div class="drop" id="dropZone"><span>drop BPMNx file to load</span></div>
+    <div class="zoombar" id="zoombar">
+      <button id="zOut" title="Zoom out (−)">−</button>
+      <button id="zLevel" class="zl" title="Zoom relative to fit-to-window. Click to fit (0)">100%</button>
+      <button id="zIn" title="Zoom in (+)">+</button>
+      <button id="zFit" title="Fit whole diagram (0)">⤢</button>
+      <button id="sideBtn" title="Hide side panel (])">⇥</button>
+      <button id="focusBtn" title="Focus mode: hide side and bottom panels (F)">⛶</button>
+    </div>
   </div>
 
   <aside class="inspector" id="inspector">
@@ -1564,6 +1603,33 @@ function applyView(){
   const r=$('#viewRoot'); if(!r) return;
   const v=STATE.view;
   r.setAttribute('transform',`translate(${v.tx} ${v.ty}) scale(${v.k})`);
+  const z=$('#zLevel'); if(z) z.textContent=Math.round(v.k*100)+'%';
+}
+const ZMIN=.15, ZMAX=16;
+// client (screen) point -> SVG user units (the viewBox space the view transform lives in)
+function svgPoint(cx,cy){
+  const svg=$('#canvas'), m=svg.getScreenCTM(); if(!m) return {x:0,y:0};
+  const p=svg.createSVGPoint(); p.x=cx; p.y=cy; return p.matrixTransform(m.inverse());
+}
+function svgUnitsPerPx(){ const m=$('#canvas').getScreenCTM(); return m&&m.a?1/m.a:1; }
+// zoom by factor f keeping the point under (cx,cy) fixed; no point = canvas centre
+function zoomAt(f,cx,cy){
+  const v=STATE.view, svg=$('#canvas');
+  if(cx==null){ const r=svg.getBoundingClientRect(); cx=r.left+r.width/2; cy=r.top+r.height/2; }
+  const nk=Math.min(ZMAX,Math.max(ZMIN,v.k*f)); if(nk===v.k) return;
+  const p=svgPoint(cx,cy);
+  v.tx=p.x-(p.x-v.tx)*(nk/v.k); v.ty=p.y-(p.y-v.ty)*(nk/v.k); v.k=nk; applyView();
+}
+function resetView(){ STATE.view={k:1,tx:0,ty:0}; applyView(); }
+function setSidePanel(show){
+  const m=document.querySelector('main'); m.classList.toggle('side-min',!show);
+  const b=$('#sideBtn'); b.textContent=show?'⇥':'⇤'; b.title=show?'Hide side panel (])':'Show side panel (])';
+}
+function toggleFocus(){
+  const m=document.querySelector('main'), on=!(m.classList.contains('side-min')&&m.classList.contains('bottom-min'));
+  setSidePanel(!on); m.classList.toggle('bottom-min',on);
+  const b=$('#minBtn'); if(b){ b.textContent=on?'▴':'▾'; b.title=on?'Expand panel':'Minimize panel'; }
+  $('#legend').classList.toggle('min',on);
 }
 function highlightSelection(){ /* handled in renderNode via STATE.selectedId */ }
 
@@ -1837,6 +1903,7 @@ function renderInspector(){
   body.appendChild(head);
 
   const main=el('div','insp-body');
+  renderBrief(main,n);
   if(n.enh){
     renderResolver(main,n);
     renderAgent(main,n);
@@ -1844,20 +1911,86 @@ function renderInspector(){
     renderEscalations(main,n);
     renderProps(main,n);
   } else {
-    const p=el('div','note'); p.style.borderLeftColor='var(--line2)';
+    // lane / pool / type are already in the step brief above
     const lane=n.laneId?STATE.model.lanesById.get(n.laneId):null;
-    const part=n.participantId?STATE.model.participantsById.get(n.participantId):null;
-    p.innerHTML=`Not agent-operated. Plain BPMN ${esc(n.local)}.`+
-      (lane?`<br>Lane: <b>${esc(lane.name||lane.id)}</b>${lane.enh?' (enhanced)':''}`:'')+
-      (part?`<br>Pool: <b>${esc(part.name||part.id)}</b>${part.enh?` (${esc(part.boundary)})`:''}`:'');
-    main.appendChild(p);
-    if(lane&&lane.enh){
+    if(lane&&lane.enh&&!STEP_TYPES.has(n.local)){
       const note=el('div','note'); note.innerHTML='This element sits in an enhanced lane. If it carried an <b>enhancement</b> marker, it would inherit the lane envelope below.';
       main.appendChild(note);
     }
   }
   body.appendChild(main);
   ins.appendChild(body);
+}
+
+// "step brief": the one-pager's what / who / actions / inputs / outputs / guardrails, at a glance
+function renderBrief(root,n){
+  const m=STATE.model, enh=n.enh||{}, kind=performer(n), docu=docOf(n.id);
+  const lanes=(n.laneIds||[]).map(l=>m.lanesById.get(l)).filter(Boolean).map(l=>l.name||l.id);
+  const part=n.participantId&&m.participantsById.get(n.participantId);
+  const props={}; (enh.properties||[]).forEach(p=>props[p.name]=p.value);
+  let sla=props.sla||((enh.escalations||[]).find(e=>e.sla)||{}).sla||null;
+  if(!sla){ const mm=/SLA:?\s*([^.;\n]+)/.exec(docu); if(mm) sla=mm[1].trim(); }
+  const sec=el('section','block brief');
+  sec.innerHTML='<div class="eyebrow">step brief</div>';
+  const g=el('div','bgrid');
+  const rows=[['who',`<span class="who ${kind}"><i></i>${kind}</span>`+(enh.agent&&enh.agent.role?` <span style="color:var(--muted)">· ${esc(enh.agent.role)}</span>`:'')],
+    ['lane',esc(lanes.join(' › ')||'—')],['pool',esc(part?(part.name||part.id):'—')],['type',esc(TYPE_LABEL[n.local]||n.local)]];
+  if(sla) rows.push(['sla',esc(humanDur(sla))]);
+  for(const k in props) if(k!=='sla') rows.push([esc(humanKey(k).toLowerCase()),esc(props[k])]);
+  g.innerHTML=rows.map(([k,v])=>`<div class="k">${k}</div><div class="v">${v}</div>`).join('');
+  sec.appendChild(g);
+  // actions
+  if(docu){
+    const h=el('div','bsub'); h.textContent='actions'; sec.appendChild(h);
+    const d=el('div','bdoc'); d.textContent=docu; sec.appendChild(d);
+    if(docu.length>320){ d.classList.add('clamp'); const mo=el('span','bmore'); mo.textContent='show more';
+      mo.onclick=()=>{ const c=d.classList.toggle('clamp'); mo.textContent=c?'show more':'show less'; }; sec.appendChild(mo); }
+  }
+  // inputs / outputs
+  const list=(title,items,empty)=>{
+    const h=el('div','bsub'); h.textContent=title; sec.appendChild(h);
+    const ul=el('ul','blist');
+    if(!items.length){ const li=el('li'); li.innerHTML=`<span class="muted">${empty}</span>`; ul.appendChild(li); }
+    items.forEach(it=>{
+      const li=el('li'); li.innerHTML=`<span class="ar">${it.ar}</span>`;
+      const span=el('span'); span.innerHTML=it.html; li.appendChild(span);
+      const lnk=span.querySelector('.lnk'); if(lnk&&it.id) lnk.onclick=()=>select(it.id);
+      ul.appendChild(li);
+    });
+    sec.appendChild(ul);
+  };
+  const ins=neighbours(n.id,false).map(x=>({ar:'←',id:x.id,html:`<span class="lnk">${esc(refName(x.id))}</span>`+(x.label?` <span class="br">${esc(x.label)}</span>`:'')}))
+    .concat(m.messageFlows.filter(f=>f.targetRef===n.id).map(f=>({ar:'✉',html:`<span class="msg">${esc(f.name||'message')}</span> <span class="muted">from ${esc(poolOf(f.sourceRef)||refName(f.sourceRef))}</span>`})));
+  if(enh.agent&&enh.agent.inputContract) ins.push({ar:'⎘',html:`<span class="muted">contract:</span> ${esc(trim(enh.agent.inputContract,160))}`});
+  const outs=neighbours(n.id,true).map(x=>({ar:'→',id:x.id,html:`<span class="lnk">${esc(refName(x.id))}</span>`+(x.label?` <span class="br">${esc(x.label)}</span>`:'')}))
+    .concat(m.messageFlows.filter(f=>f.sourceRef===n.id).map(f=>({ar:'✉',html:`<span class="msg">${esc(f.name||'message')}</span> <span class="muted">to ${esc(poolOf(f.targetRef)||refName(f.targetRef))}</span>`})));
+  for(const b of m.nodesById.values()) if(b.attachedToRef===n.id){
+    const tgt=neighbours(b.id,true)[0];
+    outs.push({ar:'⚡',id:tgt&&tgt.id,html:`<span class="exc">${esc(b.name||'exception')}</span> → `+(tgt?`<span class="lnk">${esc(refName(tgt.id))}</span>`:'—')});
+  }
+  if(enh.agent&&enh.agent.outputContract) outs.push({ar:'⎘',html:`<span class="muted">contract:</span> ${esc(trim(enh.agent.outputContract,160))}`});
+  list('inputs',ins,'none (process start)');
+  list('outputs',outs,'ends the process');
+  // guardrail summary
+  let pol=null; try{ pol=effectivePolicy(m,n); }catch(_){}
+  if(pol&&pol.chain.length){
+    const h=el('div','bsub'); h.textContent=n.enh?'guardrails':'lane guardrails (context)'; sec.appendChild(h);
+    const gs=el('div','gsum'), t=(cls,txt,ti)=>`<span class="tool ${cls||'neutral'}"${ti?` title="${esc(ti)}"`:''}>${esc(txt)}</span>`;
+    const bits=[];
+    if(pol.toolAllow.length) bits.push(t('allow',pol.toolAllow.length+' allowed',pol.toolAllow.map(x=>x.ref).join(', ')));
+    if(pol.toolDeny.length) bits.push(t('deny',pol.toolDeny.length+' denied',pol.toolDeny.map(x=>x.ref).join(', ')));
+    if(pol.confidenceThreshold.val!=null) bits.push(t('','conf ≥ '+pol.confidenceThreshold.val));
+    if(pol.timeBudget.val) bits.push(t('',humanDur(pol.timeBudget.val)));
+    if(pol.audited.val) bits.push(t('','audited'));
+    if(pol.irreversible.val) bits.push(`<span class="tool neutral" style="color:var(--irrev);border-color:rgba(245,165,36,.4)">irreversible</span>`);
+    if(pol.constraints.length) bits.push(t('',pol.constraints.length+' constraint'+(pol.constraints.length>1?'s':''),pol.constraints.map(c=>c.text).join('\n')));
+    if(enh.reviews&&enh.reviews.length) bits.push(t('',enh.reviews.length+' review'+(enh.reviews.length>1?'s':'')));
+    if(enh.escalations&&enh.escalations.length) bits.push(t('',enh.escalations.length+' escalation'+(enh.escalations.length>1?'s':'')));
+    gs.innerHTML=bits.join('')||'<span style="color:var(--faint);font-size:12px">no limits declared</span>';
+    sec.appendChild(gs);
+    if(!n.enh){ const nt=el('div'); nt.style.cssText='font-size:11px;color:var(--faint);margin-top:4px'; nt.textContent='Performed by a person; the lane envelope applies only to enhanced steps.'; sec.appendChild(nt); }
+  }
+  root.appendChild(sec);
 }
 
 function renderEdgeInspector(){
@@ -2528,16 +2661,32 @@ function wire(){
       STATE.selectedEdge=null; renderDiagram(); renderInspector();
     }
   },true);
+  // wheel / trackpad: zoom toward the pointer. Shift+wheel pans.
   svg.addEventListener('wheel',e=>{
     e.preventDefault();
-    const v=STATE.view, f=e.deltaY<0?1.12:1/1.12;
-    const nk=Math.min(4,Math.max(.3,v.k*f));
-    v.tx = (v.tx)*(nk/v.k); v.ty=(v.ty)*(nk/v.k); v.k=nk; applyView();
+    let dy=e.deltaY, dx=e.deltaX;
+    if(e.deltaMode===1){ dy*=16; dx*=16; } else if(e.deltaMode===2){ dy*=400; dx*=400; }
+    if(e.shiftKey && !e.ctrlKey){
+      const u=svgUnitsPerPx(); STATE.view.tx-=(dx||dy)*u; STATE.view.ty-=(dx?dy:0)*u; applyView(); return;
+    }
+    // pinch gestures arrive as ctrl+wheel with small deltas, so they get a higher gain
+    const gain=e.ctrlKey?0.012:0.0024;
+    zoomAt(Math.exp(-Math.max(-300,Math.min(300,dy))*gain), e.clientX, e.clientY);
   },{passive:false});
+  svg.addEventListener('dblclick',e=>{
+    if(e.target===svg||e.target.id==='viewRoot'||e.target.closest('.lane-bg,.pool-bg')) zoomAt(e.shiftKey?1/1.8:1.8,e.clientX,e.clientY);
+  });
+  $('#zIn').addEventListener('click',()=>zoomAt(1.35));
+  $('#zOut').addEventListener('click',()=>zoomAt(1/1.35));
+  $('#zLevel').addEventListener('click',()=>{ const v=STATE.view; zoomAt(1/v.k); });
+  $('#zFit').addEventListener('click',resetView);
+  $('#sideBtn').addEventListener('click',()=>setSidePanel(document.querySelector('main').classList.contains('side-min')));
+  $('#focusBtn').addEventListener('click',toggleFocus);
+  $('#legend h4').addEventListener('click',()=>$('#legend').classList.toggle('min'));
   let pan=null;
   svg.addEventListener('pointerdown',e=>{
     if(e.button!==undefined && e.button!==0) return;          // primary button only
-    pan={x:e.clientX,y:e.clientY,tx:STATE.view.tx,ty:STATE.view.ty,pid:e.pointerId,moved:false};
+    pan={x:e.clientX,y:e.clientY,tx:STATE.view.tx,ty:STATE.view.ty,pid:e.pointerId,moved:false,u:svgUnitsPerPx()};
   });
   svg.addEventListener('pointermove',e=>{
     if(!pan)return;
@@ -2547,7 +2696,8 @@ function wire(){
       try{svg.setPointerCapture(pan.pid);}catch(_){}
       svg.style.cursor='grabbing';
     }
-    if(pan.moved){ STATE.view.tx=pan.tx+dx; STATE.view.ty=pan.ty+dy; applyView(); }
+    // the diagram follows the pointer 1:1 regardless of how the viewBox scales it
+    if(pan.moved){ STATE.view.tx=pan.tx+dx*pan.u; STATE.view.ty=pan.ty+dy*pan.u; applyView(); }
   });
   const endPan=()=>{ if(pan&&pan.moved){ try{svg.releasePointerCapture(pan.pid);}catch(_){}}  pan=null; svg.style.cursor='grab'; };
   svg.addEventListener('pointerup',endPan);
@@ -2560,6 +2710,11 @@ function wire(){
     if(e.key==='s'){ if(STATE.running)pauseRun(); step(); }
     else if(e.key===' '){ e.preventDefault(); toggleRun(); }
     else if(e.key==='r'){ resetSim(false); }
+    else if(e.key==='+'||e.key==='='){ zoomAt(1.35); }
+    else if(e.key==='-'||e.key==='_'){ zoomAt(1/1.35); }
+    else if(e.key==='0'){ resetView(); }
+    else if(e.key===']'){ setSidePanel(document.querySelector('main').classList.contains('side-min')); }
+    else if(e.key==='f'||e.key==='F'){ toggleFocus(); }
   });
 
   // initial
