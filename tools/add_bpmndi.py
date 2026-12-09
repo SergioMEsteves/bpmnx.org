@@ -181,31 +181,39 @@ def build(root):
         outs_of = defaultdict(list)
         for s_, t_ in flows:
             outs_of[s_].append(t_)
-        want = {}
-        for nid in sorted(placed, key=lambda n: placed[n][0]):
-            if nid in boundary:
-                continue
-            best = None
-            for s_, t_ in flows:
-                if t_ != nid:
-                    continue
-                if s_ in boundary:
-                    base = want.get(boundary[s_], 0) + 1
-                elif s_ in want:
-                    base = want[s_] + (outs_of[s_].index(nid) if placed[s_][2].endswith('Gateway') else 0)
-                else:
-                    continue
-                best = base if best is None else min(best, base)
-            want[nid] = best or 0
+        # one pass per column, so a node inherits the row its predecessor actually
+        # got after collision bumps (not the row it wanted)
         rows_in_band = defaultdict(set)
         slot = {}
-        for nid in sorted(want, key=lambda n: (placed[n][0], want[n])):
-            c, band, _ = placed[nid]
-            r = want[nid]
-            while r in rows_in_band[(band, c)]:
-                r += 1
-            slot[nid] = r
-            rows_in_band[(band, c)].add(r)
+        by_col = defaultdict(list)
+        for nid in placed:
+            if nid not in boundary:
+                by_col[placed[nid][0]].append(nid)
+        order = {n: i for i, n in enumerate(placed)}
+        for c in sorted(by_col):
+            want = {}
+            for nid in by_col[c]:
+                best = None
+                for s_, t_ in flows:
+                    if t_ != nid:
+                        continue
+                    if s_ in boundary:
+                        if boundary[s_] not in slot:
+                            continue
+                        base = slot[boundary[s_]] + 1
+                    elif s_ in slot:
+                        base = slot[s_] + (outs_of[s_].index(nid) if placed[s_][2].endswith('Gateway') else 0)
+                    else:
+                        continue
+                    best = base if best is None else min(best, base)
+                want[nid] = best or 0
+            for nid in sorted(by_col[c], key=lambda n: (want[n], order[n])):
+                band = placed[nid][1]
+                r = want[nid]
+                while r in rows_in_band[(band, c)]:
+                    r += 1
+                slot[nid] = r
+                rows_in_band[(band, c)].add(r)
         rows_in_band = {k: max(v) + 1 for k, v in rows_in_band.items()}
         rows_in_band = defaultdict(int, rows_in_band)
         band_rows = {b: max([rows_in_band[(b, c)] for c in range(ncols)] + [1]) for b in bands}
