@@ -42,6 +42,30 @@ def q(ns, local):
     return f'{{{ns}}}{local}'
 
 
+# gateway notation: a decision keeps the diamond; a parallel split/join is a
+# slim bar (noticeable, but not read as a condition); a pure exclusive merge
+# carries no information and is a small dot
+BAR, DOT = (12, 50), (14, 14)
+
+
+def gw_style(local, nin, nout):
+    if local == 'parallelGateway':
+        return 'bar'
+    if local in ('exclusiveGateway', 'inclusiveGateway') and nin > 1 and nout <= 1:
+        return 'dot'
+    return 'diamond'
+
+
+def node_size(local, nid, deg):
+    if kind(local) == 'gateway':
+        st = gw_style(local, deg[0].get(nid, 0), deg[1].get(nid, 0))
+        if st == 'bar':
+            return BAR
+        if st == 'dot':
+            return DOT
+    return SIZE[kind(local)]
+
+
 def kind(local):
     if local.endswith('Event'):
         return 'event'
@@ -225,6 +249,10 @@ def build(root):
         # expanded sub-process blocks (children, no sequence flows of their own)
         # are taken out of the grid and drawn at the bottom of their lane
         flows_all = [(f.get('sourceRef'), f.get('targetRef')) for f in proc.iter(q(BPMN, 'sequenceFlow'))]
+        deg = (defaultdict(int), defaultdict(int))
+        for s_, t_ in flows_all:
+            deg[1][s_] += 1
+            deg[0][t_] += 1
         wired = {v for st in flows_all for v in st}
         blocks = {}
         for nid, (c, band, local) in list(placed.items()):
@@ -281,7 +309,7 @@ def build(root):
         for nid, (c, band, local) in placed.items():
             if nid in boundary:
                 continue
-            w, h = SIZE[kind(local)]
+            w, h = node_size(local, nid, deg)
             cx = x0 + PAD_X + c * COL_W + COL_W / 2
             cy = band_y[band] + BAND_PAD + slot[nid] * ROW_H + ROW_H / 2
             extra = {'isMarkerVisible': 'true'} if local == 'exclusiveGateway' else {}
@@ -319,7 +347,7 @@ def build(root):
             for cid, (c, _, local) in bk['placed'].items():
                 if cid in bk['boundary']:
                     continue
-                w, h = SIZE[kind(local)]
+                w, h = node_size(local, cid, deg)
                 cx = bx + PAD_X + c * COL_W + COL_W / 2   # = a main-grid column centre
                 cy = byy + SUB_HDR + BAND_PAD + bk['slot'][cid] * ROW_H + ROW_H / 2
                 extra = {'isMarkerVisible': 'true'} if local == 'exclusiveGateway' else {}
@@ -660,6 +688,10 @@ def build(root):
         k = shape_kind(node)
         if k == 'pool':
             return
+        if k == 'gateway' and (w, h) == BAR:
+            k = 'task'
+        elif k == 'gateway' and (w, h) == DOT:
+            k = 'event'
         cx, cy = x + w / 2, y + h / 2
         if axis == 'v':   # x moved; pt is on the top or bottom of the node
             d = pt[0] - cx
@@ -677,7 +709,8 @@ def build(root):
         s, t, p = routes[fid]
         room = None
         for idx, node in ((0, s), (len(p) - 1, t)):
-            if idx in (i, i + 1) and shape_kind(node) == 'gateway' and idx == len(p) - 1:
+            if idx in (i, i + 1) and shape_kind(node) == 'gateway' and idx == len(p) - 1 \
+                    and tuple(bounds[node][2:]) not in (BAR, DOT):
                 return (0.0, 0.0)   # arrowheads stay on the gateway vertex; fan-outs may spread
             if idx in (i, i + 1) and shape_kind(node) != 'pool':
                 x, y, w, h = bounds[node]

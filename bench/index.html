@@ -272,6 +272,9 @@
       <div class="row"><span class="sw" style="background:var(--escal)"></span>escalation defined</div>
       <div class="row"><span class="sw" style="background:var(--audit)"></span>audited (effective)</div>
       <div class="row"><span class="sw" style="background:var(--token);box-shadow:0 0 8px var(--token)"></span>live token</div>
+      <div class="row"><span class="sw" style="background:transparent;border:1.5px solid #8893A6;transform:rotate(45deg) scale(.8)"></span>decision</div>
+      <div class="row"><span class="sw" style="background:#C9D1DE;width:5px;margin:0 4px"></span>parallel split / join</div>
+      <div class="row"><span class="sw" style="background:#5B6678;border-radius:50%;width:8px;height:8px;margin:0 2.5px"></span>merge (no decision)</div>
     </div>
     <div class="canvas-hint" id="canvasHint">click any element or arrow to inspect · drag a .bpmn file in</div>
     <div class="drop" id="dropZone"><span>drop BPMNx file to load</span></div>
@@ -841,6 +844,21 @@ function nodeKind(n){
   if(SUBPROC_TYPES.has(n.local)) return 'subprocess';
   return 'task';
 }
+/* gateway notation: a decision keeps the diamond; a parallel split/join is a
+   slim bar (noticeable, never read as a condition); a pure exclusive merge
+   carries no information and is a small dot. Mirrors tools/add_bpmndi.py. */
+function gwStyle(n){
+  if(!n||!/Gateway$/.test(n.local)) return null;
+  if(n.local==='parallelGateway') return 'bar';
+  if((n.local==='exclusiveGateway'||n.local==='inclusiveGateway') && (n.incoming||[]).length>1 && (n.outgoing||[]).length<=1) return 'dot';
+  return 'diamond';
+}
+function nodeSize(n){
+  const st=gwStyle(n);
+  if(st==='bar') return {w:12,h:50};
+  if(st==='dot') return {w:14,h:14};
+  return defaultSize(nodeKind(n));
+}
 function defaultSize(kind){
   if(kind==='gateway') return {w:48,h:48};
   if(kind==='start'||kind==='end'||kind==='intermediate') return {w:36,h:36};
@@ -869,7 +887,7 @@ function computeLayout(model){
     let gx=40, gy=null;
     for(const n of nodes){
       if(boxes.has(n.id)) continue;
-      const kind=nodeKind(n), s=defaultSize(kind);
+      const kind=nodeKind(n), s=nodeSize(n);
       if(gy==null){ let maxY=0; for(const b of boxes.values()) maxY=Math.max(maxY,b.y+b.h); gy=maxY+60; }
       boxes.set(n.id,{x:gx,y:gy,w:s.w,h:s.h,kind,di:false}); gx+=s.w+40;
     }
@@ -1006,16 +1024,16 @@ function autoLayout(model,nodes,boxes){
   nodes.forEach(n=>{ const r=rank.get(n.id); if(!byRank.has(r)) byRank.set(r,[]); byRank.get(r).push(n); });
   const ranks=[...byRank.keys()].sort((a,b)=>a-b);
   // measure each column's pixel height so rows never collide regardless of node size
-  const colPix=r=>byRank.get(r).reduce((s,n)=>s+defaultSize(nodeKind(n)).h+NGAPY,-NGAPY);
+  const colPix=r=>byRank.get(r).reduce((s,n)=>s+nodeSize(n).h+NGAPY,-NGAPY);
   const maxH=Math.max(0,...ranks.map(colPix));
   // column width tracks the widest node in each rank, so columns never overlap
   let x=40;
   for(const r of ranks){
     const col=byRank.get(r);
-    const colW=Math.max(...col.map(n=>defaultSize(nodeKind(n)).w));
+    const colW=Math.max(...col.map(n=>nodeSize(n).w));
     let y=40 + (maxH-colPix(r))/2;
     for(const n of col){
-      const kind=nodeKind(n), s=defaultSize(kind);
+      const kind=nodeKind(n), s=nodeSize(n);
       boxes.set(n.id,{x:x+(colW-s.w)/2, y, w:s.w, h:s.h, kind, di:false});
       y+=s.h+NGAPY;
     }
@@ -1105,7 +1123,7 @@ function pointOnSide(box,side,off){
 // but an entry and an exit must never coincide.
 function anchorOn(box,side,sideList,edgeId,dir,kind){
   let off=0;
-  if(kind==='gateway'){
+  if(kind==='gateway' && box.w===box.h && box.w>=30){
     const hasIn=sideList.some(e=>e.dir==='in'), hasOut=sideList.some(e=>e.dir==='out');
     if(hasIn && hasOut) off = (dir==='in' ? -9 : 9);   // split the two directions apart
   } else {
@@ -1295,15 +1313,23 @@ function renderDiagram(){
   applyView();
 
   // pools (behind)
+  const laneLeft=new Map();   // pool id -> x where its lanes start (header strip width)
+  for(const l of d.lanes) for(const p of d.pools)
+    if(l.x>=p.x && l.y>=p.y-1 && l.y<p.y+p.h) laneLeft.set(p.id, Math.min(laneLeft.get(p.id)??Infinity, l.x));
   for(const p of d.pools){
     const g=svgNode('g');
     g.appendChild(svgNode('rect',{x:p.x,y:p.y,width:p.w,height:p.h,rx:4,
       fill: p.enhanced?'rgba(124,138,168,.05)':'rgba(255,255,255,.012)',
       stroke:'#2A3140','stroke-width':1.2}));
-    const lab=svgNode('text',{x:p.x+15,y:p.y+p.h/2,fill:'#8893A6','font-size':12,
-      'font-family':'ui-sans-serif,system-ui',transform:`rotate(-90 ${p.x+15} ${p.y+p.h/2})`,'text-anchor':'middle'});
-    lab.textContent=(p.name||'pool')+(p.boundary?`  ·  ${p.boundary}`:'');
-    g.appendChild(lab);
+    const full=(p.name||'pool')+(p.boundary?`  ·  ${p.boundary}`:'');
+    const hasContent=laneLeft.has(p.id) || [...d.boxes.values()].some(b=>b.x>=p.x&&b.x<p.x+p.w&&b.y>=p.y&&b.y<p.y+p.h);
+    if(!hasContent){   // black-box pool: nothing inside, so the name reads horizontally in its body
+      const lab=svgNode('text',{x:p.x+16,y:p.y+p.h/2+4,fill:'#8893A6','font-size':12,'font-family':'ui-sans-serif,system-ui'});
+      lab.textContent=full; g.appendChild(lab);
+    } else {
+      const W=Math.min(40, (laneLeft.get(p.id)??p.x+30)-p.x);
+      g.appendChild(stripLabel(full, p.x+W/2, p.y+p.h/2, W, p.h, 12, 'ui-sans-serif,system-ui', '#8893A6', .56));
+    }
     root.appendChild(g);
   }
   // lanes
@@ -1312,21 +1338,8 @@ function renderDiagram(){
     g.appendChild(svgNode('rect',{x:l.x,y:l.y,width:l.w,height:l.h,
       fill:l.enhanced?'rgba(67,199,166,.045)':'transparent',
       stroke:'#232A38','stroke-width':1}));
-    const lab=svgNode('text',{x:l.x+13,y:l.y+l.h/2,
-      'font-size':11,'font-family':'ui-monospace,monospace',
-      transform:`rotate(-90 ${l.x+13} ${l.y+l.h/2})`,'text-anchor':'middle'});
-    lab.setAttribute('fill', l.enhanced?'#5FCBB0':'#7A8498');
     const full=(l.name||'lane')+(l.enhanced?'  ◆ enhanced':'');
-    const fit=Math.max(8,Math.floor((l.h-12)/6.7));          // ~6.7px per mono char at 11px
-    if(full.length<=fit){ lab.textContent=full; }
-    else {                                                     // two columns of text, then ellipsis
-      const lines=wrapText(full,fit).slice(0,2);
-      if(wrapText(full,fit).length>2) lines[1]=lines[1].slice(0,fit-1)+'…';
-      lines.forEach((t,i)=>{ const ts=svgNode('tspan',{x:l.x+13,dy:i?'1.15em':'-0.35em'}); ts.textContent=t; lab.appendChild(ts); });
-      lab.setAttribute('x',l.x+13);
-    }
-    const ttl=svgNode('title'); ttl.textContent=full; lab.appendChild(ttl);
-    g.appendChild(lab);
+    g.appendChild(stripLabel(full, l.x+15, l.y+l.h/2, 30, l.h, 11, 'ui-monospace,monospace', l.enhanced?'#5FCBB0':'#7A8498', .62));
     root.appendChild(g);
   }
   // edges — each in its own selectable group (hit area + visible line + midpoint chevron)
@@ -1401,17 +1414,24 @@ function renderDiagram(){
   for(const e of d.edges){
     if(!e.label) continue;
     // a branch whose route bends: label its last run, where it is no longer
-    // sharing a trunk with sibling branches
-    let pos=null;
-    const lw=Math.max(18, e.label.length*6.0+14);
-    if(e.branch && e.pts && e.pts.length>=3){
-      const a=e.pts[e.pts.length-2], b=e.pts[e.pts.length-1];
-      // strict: if the chip doesn't fit on the last run, fall back to the whole route
-      if(Math.hypot(b.x-a.x,b.y-a.y)>60) pos=clearLabelPoint([a,b], d.boxes, 0.4, lw, takenLabels, true);
-    }
-    if(!pos) pos=clearLabelPoint(e.pts, d.boxes, e.branch?0.28:0.5, lw, takenLabels);
-    takenLabels.push({x:pos.x-lw/2, y:pos.y-8.5, w:lw, h:17});
-    drawEdgeLabel(labLayer, e.label, pos.x, pos.y, e.branch, e.id===STATE.selectedEdge);
+    // sharing a trunk with sibling branches. If the one-line chip would sit on
+    // an element, break it onto two lines (at the space nearest the middle,
+    // else a hyphen at the middle) and try again before giving up.
+    const place=lines=>{
+      const lw=chipWidth(lines), lh=chipHeight(lines);
+      let pos=null;
+      if(e.branch && e.pts && e.pts.length>=3){
+        const a=e.pts[e.pts.length-2], b=e.pts[e.pts.length-1];
+        if(Math.hypot(b.x-a.x,b.y-a.y)>60) pos=clearLabelPoint([a,b], d.boxes, 0.4, lw, takenLabels, true, lh);
+      }
+      if(!pos) pos=clearLabelPoint(e.pts, d.boxes, e.branch?0.28:0.5, lw, takenLabels, true, lh);
+      return pos&&{pos,lines,lw,lh};
+    };
+    const one=[e.label];
+    let pl=place(one) || place(splitLabel(e.label));
+    if(!pl){ const lw=chipWidth(one); pl={pos:clearLabelPoint(e.pts, d.boxes, e.branch?0.28:0.5, lw, takenLabels), lines:one, lw, lh:17}; }
+    takenLabels.push({x:pl.pos.x-pl.lw/2, y:pl.pos.y-pl.lh/2, w:pl.lw, h:pl.lh});
+    drawEdgeLabel(labLayer, pl.lines, pl.pos.x, pl.pos.y, e.branch, e.id===STATE.selectedEdge);
   }
   // token layer on top
   root.appendChild(svgNode('g',{id:'tokenLayer'}));
@@ -1425,7 +1445,13 @@ function renderNode(n,box){
   let pol=null; if(n.enh){ try{pol=effectivePolicy(STATE.model,n);}catch(e){} }
   const c=center(box);
 
-  if(box.kind==='gateway'){
+  const gst=gwStyle(n);
+  if(box.kind==='gateway' && gst==='bar'){
+    g.appendChild(svgNode('rect',{x:box.x,y:box.y,width:box.w,height:box.h,rx:3,
+      fill:n.enh?'#43C7A6':'#C9D1DE',stroke:n.enh?'#43C7A6':'#E7EBF2','stroke-width':1}));
+  } else if(box.kind==='gateway' && gst==='dot'){
+    g.appendChild(svgNode('circle',{cx:c.x,cy:c.y,r:Math.min(box.w,box.h)/2-1,fill:'#5B6678',stroke:'#3C4658','stroke-width':1}));
+  } else if(box.kind==='gateway'){
     const r=box.w/2;
     g.appendChild(svgNode('path',{d:`M${c.x},${box.y} L${box.x+box.w},${c.y} L${c.x},${box.y+box.h} L${box.x},${c.y} Z`,
       fill:'#1A2030',stroke: n.enh?'#43C7A6':'#3C4658','stroke-width':n.enh?2:1.4}));
@@ -1527,6 +1553,24 @@ function renderNode(n,box){
 function trim(s,n){s=s||'';return s.length>n?s.slice(0,n-1)+'…':s;}
 
 /* greedy word-wrap into lines of at most maxChars; hard-breaks words longer than a line */
+/* a vertical header label (pool / lane) that always fits inside its strip:
+   wrap across the strip, then step the font down; never truncates */
+function stripLabel(text, cx, cy, W, H, fs0, family, fill, cwRatio){
+  let pick=null;
+  for(let fs=fs0; fs>=7; fs-=0.5){
+    const lh=fs*1.15, maxLines=Math.max(1,Math.floor((W-4)/lh));
+    const per=Math.max(4,Math.floor((H-14)/(fs*cwRatio)));
+    const lines=wrapText(text, per);
+    pick={fs,lh,lines};
+    if(lines.length<=maxLines && Math.max(...lines.map(x=>x.length))*fs*cwRatio<=H-14) break;
+  }
+  const {fs,lh,lines}=pick;
+  const lab=svgNode('text',{x:cx,y:cy,'font-size':fs,'font-family':family,fill,
+    transform:`rotate(-90 ${cx} ${cy})`,'text-anchor':'middle'});
+  lines.forEach((t,i)=>{ const ts=svgNode('tspan',{x:cx, dy: i? lh : (-(lines.length-1)/2*lh + fs*0.35)}); ts.textContent=t; lab.appendChild(ts); });
+  const ttl=svgNode('title'); ttl.textContent=text; lab.appendChild(ttl);
+  return lab;
+}
 function wrapText(str,maxChars){
   const words=String(str||'').split(/\s+/).filter(Boolean);
   const lines=[]; let cur='';
@@ -1558,9 +1602,9 @@ function multilineLabel(parent,lines,x,topY,lineH,attrs){
 /* pick a point along the edge that doesn't sit on top of any node box,
    as close as possible to the preferred fraction (keeps labels readable
    without covering elements) */
-function clearLabelPoint(pts, boxes, preferFrac, w, taken, strict){
-  // the whole chip (w × 17) must clear every node box and every chip placed so far
-  const hw=(w||18)/2+2, hh=10;
+function clearLabelPoint(pts, boxes, preferFrac, w, taken, strict, h){
+  // the whole chip (w × h, default 17) must clear every node box and every chip placed so far
+  const hw=(w||18)/2+2, hh=(h||17)/2+1.5;
   const hit=(p,b)=>p.x+hw>b.x-3&&p.x-hw<b.x+b.w+3&&p.y+hh>b.y-3&&p.y-hh<b.y+b.h+3;
   const inside=p=>{ for(const b of boxes.values()) if(hit(p,b)) return true;
     for(const b of (taken||[])) if(hit(p,b)) return true; return false; };
@@ -1588,6 +1632,20 @@ function pointAtFrac(pts,frac){
   }
   return pts[pts.length-1];
 }
+/* edge-label chips: one or two lines */
+function chipWidth(lines){ return Math.max(18, Math.max(...lines.map(l=>l.length))*6.0+14); }
+function chipHeight(lines){ return 17+(lines.length-1)*12; }
+/* break a label onto two lines: at the space nearest the middle; with no
+   space anywhere, hyphenate at the middle */
+function splitLabel(text){
+  const t=String(text), mid=t.length/2;
+  let best=-1;
+  for(let i=0;i<t.length;i++) if(t[i]===' ' && (best<0 || Math.abs(i-mid)<Math.abs(best-mid))) best=i;
+  if(best>0) return [t.slice(0,best), t.slice(best+1)];
+  if(t.length<4) return [t];
+  const k=Math.ceil(mid);
+  return [t.slice(0,k)+'-', t.slice(k)];
+}
 /* colour cue for yes/no-style branch labels */
 function labelTone(text){
   const t=String(text).toLowerCase();
@@ -1597,6 +1655,7 @@ function labelTone(text){
 }
 /* a small rounded label chip with a readable background, centred on (x,y) */
 function drawEdgeLabel(layer,text,x,y,branch,selected){
+  const lines=Array.isArray(text)?text:[text]; text=lines.join(' ');
   const tone=branch?labelTone(text):'neutral';
   const palette={
     pos:    {bg:'rgba(20,30,26,.95)', stroke:'rgba(67,199,166,.55)', ink:'#6FD9BD'},
@@ -1604,13 +1663,13 @@ function drawEdgeLabel(layer,text,x,y,branch,selected){
     neutral:{bg:'rgba(20,24,32,.95)', stroke: branch?'#4A5468':'#343E51', ink: branch?'#D7DEEA':'#9AA3B5'}
   }[tone];
   const stroke = selected?'#FFD36E':palette.stroke;
-  const fs=10.5, padX=7, h=17, w=Math.max(18, text.length*6.0 + padX*2);
+  const fs=10.5, h=chipHeight(lines), w=chipWidth(lines);
   const g=svgNode('g');
   g.appendChild(svgNode('rect',{x:x-w/2,y:y-h/2,width:w,height:h,rx:6,
     fill:palette.bg, stroke, 'stroke-width':selected?1.6:1}));
-  const t=svgNode('text',{x,y:y+3.7,'text-anchor':'middle',fill:selected?'#FFE08A':palette.ink,
+  const t=svgNode('text',{x,y:y+3.7-(lines.length-1)*6,'text-anchor':'middle',fill:selected?'#FFE08A':palette.ink,
     'font-size':fs,'font-family':'ui-monospace,monospace','font-weight':branch||selected?600:400});
-  t.textContent=text;
+  lines.forEach((ln,i)=>{ const ts=svgNode('tspan',{x,dy:i?12:0}); ts.textContent=ln; t.appendChild(ts); });
   g.appendChild(t);
   layer.appendChild(g);
   return g;
