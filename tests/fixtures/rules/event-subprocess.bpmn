@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Event sub-processes: flow nodes nested in a sub-process are checked like top-level ones
+     (the enhanced intermediateThrowEvent inside ESP_U is flagged); the lane assignment of the
+     sub-process covers its children -->
+<!-- expect: E-HOST@ThU -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+    xmlns:bpmnx="http://bpmnx.org/schema/1.1/bpmnx" id="D" targetNamespace="http://example.org/t">
+<bpmn:process id="P">
+  <bpmn:laneSet id="LS"><bpmn:lane id="L" name="Team">
+    <bpmn:flowNodeRef>S</bpmn:flowNodeRef><bpmn:flowNodeRef>T</bpmn:flowNodeRef><bpmn:flowNodeRef>E</bpmn:flowNodeRef>
+    <bpmn:flowNodeRef>ESP_W</bpmn:flowNodeRef><bpmn:flowNodeRef>ESP_U</bpmn:flowNodeRef>
+  </bpmn:lane></bpmn:laneSet>
+  <bpmn:startEvent id="S"><bpmn:outgoing>f1</bpmn:outgoing></bpmn:startEvent>
+  <bpmn:userTask id="T" name="Work"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing></bpmn:userTask>
+  <bpmn:endEvent id="E"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
+  <bpmn:subProcess id="ESP_W" name="Withdraw (interrupting)" triggeredByEvent="true">
+    <bpmn:startEvent id="SW" name="Withdrawn"><bpmn:outgoing>w1</bpmn:outgoing><bpmn:messageEventDefinition id="mw"/></bpmn:startEvent>
+    <bpmn:userTask id="TW" name="Close"><bpmn:incoming>w1</bpmn:incoming><bpmn:outgoing>w2</bpmn:outgoing></bpmn:userTask>
+    <bpmn:endEvent id="EW"><bpmn:incoming>w2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="w1" sourceRef="SW" targetRef="TW"/><bpmn:sequenceFlow id="w2" sourceRef="TW" targetRef="EW"/>
+  </bpmn:subProcess>
+  <bpmn:subProcess id="ESP_U" name="Update (non-interrupting)" triggeredByEvent="true">
+    <bpmn:startEvent id="SU" name="Updated" isInterrupting="false"><bpmn:outgoing>u1</bpmn:outgoing><bpmn:messageEventDefinition id="mu"/></bpmn:startEvent>
+    <bpmn:intermediateThrowEvent id="ThU"><bpmn:extensionElements><bpmnx:enhancement version="1.1" determinism="nondeterministic"></bpmnx:enhancement></bpmn:extensionElements><bpmn:incoming>u1</bpmn:incoming><bpmn:outgoing>u2</bpmn:outgoing><bpmn:signalEventDefinition id="su"/></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="EU"><bpmn:incoming>u2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="u1" sourceRef="SU" targetRef="ThU"/><bpmn:sequenceFlow id="u2" sourceRef="ThU" targetRef="EU"/>
+  </bpmn:subProcess>
+  <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="T"/><bpmn:sequenceFlow id="f2" sourceRef="T" targetRef="E"/>
+</bpmn:process>
+</bpmn:definitions>

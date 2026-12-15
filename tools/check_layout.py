@@ -28,6 +28,7 @@ BPMNDI = 'http://www.omg.org/spec/BPMN/20100524/DI'
 DC = 'http://www.omg.org/spec/DD/20100524/DC'
 DI = 'http://www.omg.org/spec/DD/20100524/DI'
 CONTAINER = {'participant', 'lane'}
+SUBPROC = {'subProcess', 'transaction', 'adHocSubProcess'}
 
 
 def load(path):
@@ -47,6 +48,17 @@ def load(path):
             edges[e.get('bpmnElement')] = (el.get('sourceRef'), el.get('targetRef'), pts)
     attached = {i: e.get('attachedToRef') for i, e in elems.items()
                 if etree.QName(e).localname == 'boundaryEvent'}
+    # an edge may cross the border of a sub-process that contains one of its ends
+    ancestors = {}
+    for i, e in elems.items():
+        p, acc = e.getparent(), set()
+        while p is not None:
+            if etree.QName(p).localname in SUBPROC:
+                acc.add(p.get('id'))
+            p = p.getparent()
+        if acc:
+            ancestors[i] = acc
+    load.ancestors = ancestors
     enhanced = {i for i, e in elems.items()
                 if e.find(f'{{{BPMN}}}extensionElements') is not None
                 and any(etree.QName(c).localname == 'enhancement'
@@ -69,8 +81,9 @@ def shared_end(p1, p2):
 def check(path, verbose=False):
     shapes, edges, attached, enhanced = load(path)
     through, overlap, cross, covered, touch = [], [], [], [], []
+    anc = load.ancestors
     for fid, (s, t, pts) in edges.items():
-        skip = {s, t, attached.get(s), attached.get(t)}
+        skip = {s, t, attached.get(s), attached.get(t)} | anc.get(s, set()) | anc.get(t, set())
         for (ax, ay), (bx, by) in segments(pts):
             lx, hx = sorted((ax, bx)); ly, hy = sorted((ay, by))
             for k, (x, y, w, h) in shapes.items():
