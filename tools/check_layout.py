@@ -55,7 +55,9 @@ def load(path):
 
 
 def segments(pts):
-    return list(zip(pts, pts[1:]))
+    # zero-length segments (repeated bend points) carry no geometry; comparing
+    # them as vertical/horizontal reports false end-to-end touches
+    return [(a, b) for a, b in zip(pts, pts[1:]) if abs(a[0] - b[0]) + abs(a[1] - b[1]) > 0.5]
 
 
 def shared_end(p1, p2):

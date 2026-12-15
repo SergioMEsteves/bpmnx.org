@@ -2342,7 +2342,7 @@ function layoutCheck(){
   d.edges.forEach(e=>edges.push({id:e.id,s:e.from,t:e.to,pts:e.pts}));
   d.mfEdges.forEach(e=>{const mf=m.messageFlows.find(x=>x.id===e.id); if(mf) edges.push({id:e.id,s:mf.sourceRef,t:mf.targetRef,pts:e.pts});});
   const through=[],overlap=[],touch=[],cross=[],covered=[];
-  const segs=p=>p.slice(1).map((q,i)=>[p[i],q]);
+  const segs=p=>p.slice(1).map((q,i)=>[p[i],q]).filter(([a,b])=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y)>.5); // drop zero-length (repeated bend) segments
   const R=p=>Math.round(p.x)+','+Math.round(p.y);
   const sharedEnd=(p1,p2)=>{const a=new Set([R(p1[0]),R(p1[p1.length-1])]); return a.has(R(p2[0]))||a.has(R(p2[p2.length-1]));};
   for(const e of edges){
