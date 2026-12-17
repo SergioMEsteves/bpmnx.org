@@ -288,9 +288,17 @@ def parse_model(source) -> Model:
         for ls in kids(proc, BPMN, 'laneSet'):
             walk_laneset(ls, [])
 
-        for n in proc:
-            if not isinstance(n.tag, str) or ns_of(n) != BPMN or ln(n) not in FLOW_LOCALS:
-                continue
+        # flow nodes, descending into sub-processes (an expanded or event
+        # sub-process's children are flow nodes of the same process; parentId
+        # records the containing sub-process)
+        def flow_children(container, parent):
+            for n in container:
+                if not isinstance(n.tag, str) or ns_of(n) != BPMN or ln(n) not in FLOW_LOCALS:
+                    continue
+                yield n, parent
+                if ln(n) in SUBPROC_TYPES:
+                    yield from flow_children(n, n.get('id'))
+        for n, parent in list(flow_children(proc, None)):
             nid = n.get('id')
             event_defs = [ln(c) for c in n if isinstance(c.tag, str) and ns_of(c) == BPMN
                           and ln(c).endswith('EventDefinition')]
@@ -298,7 +306,8 @@ def parse_model(source) -> Model:
                         incoming=[txt(c) for c in kids(n, BPMN, 'incoming')],
                         outgoing=[txt(c) for c in kids(n, BPMN, 'outgoing')],
                         default=n.get('default'), attachedToRef=n.get('attachedToRef'),
-                        enh=None, laneId=None, laneIds=[], participantId=None)
+                        enh=None, laneId=None, laneIds=[], participantId=None, parentId=parent,
+                        triggeredByEvent=n.get('triggeredByEvent') == 'true')
             en = get_enh_node(n, 'enhancement')
             if en is not None:
                 node['enh'] = parse_element_enh(en)
@@ -324,6 +333,12 @@ def parse_model(source) -> Model:
             cur = m.lanes.get(n['laneId']) if n['laneId'] else None
             if cur is None or lane['depth'] >= cur['depth']:
                 n['laneId'] = lane['id']
+    # a sub-process's children sit in the sub-process's lane unless a lane names them
+    for n in m.nodes.values():
+        p = n
+        while not n['laneId'] and p.get('parentId') in m.nodes:
+            p = m.nodes[p['parentId']]
+            n['laneId'] = p['laneId']
     for n in m.nodes.values():
         if n['laneId']:
             n['laneIds'] = m.lanes[n['laneId']]['ancestors'] + [n['laneId']]
