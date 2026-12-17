@@ -65,6 +65,26 @@ def test_migration_roundtrip(rel):
     assert mig.migrate(as10) == src
 
 
+def test_startup_demo_is_clean_bpmnx_11(tmp_path):
+    import json
+    import subprocess
+    from pathlib import Path
+
+    bench = (Path(ROOT) / 'bench' / 'index.html').read_text(encoding='utf-8')
+    embedded = re.search(r'<script id="samples"[^>]*>(.*?)</script>', bench, re.S)
+    startup = re.search(r"loadModel\(samples\['([^']+)'\]", bench)
+    assert embedded and startup
+    samples = json.loads(embedded[1])
+    xml = samples[startup[1]]
+    assert mig.NS11 in xml and mig.NS10 not in xml
+    demo = tmp_path / 'startup.bpmn'
+    demo.write_text(xml, encoding='utf-8')
+    assert got(str(demo)) == set()
+    out = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'check_layout.py'), str(demo)],
+                         check=True, capture_output=True, text=True).stdout
+    assert 'through=0 overlap=0 touch=0 cross=0 covered=0' in out
+
+
 def test_event_subprocess_layout(tmp_path):
     """Expanded event sub-processes: children drawn inside the block, layout clean."""
     import shutil, subprocess, sys
