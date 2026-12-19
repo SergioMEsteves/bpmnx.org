@@ -66,6 +66,53 @@ await page.keyboard.press('Shift+ArrowRight');
 const n1 = await page.evaluate(() => ['Task_Classify', 'Task_Draft'].map(id => STATE.diag.boxes.get(id).x));
 C.check(n1[0] - n0[0] === 50 && n1[1] - n0[1] === 50, 'Shift+Arrow nudges the whole selection by 50');
 
+// ---- arrows (#9): reshape, hand-routed arrows keep their shape, reconnect ----
+await load(page, 'examples/01-element-enhancement.bpmn');
+await page.click('#editBtn');
+await page.evaluate(() => selectEdge('F3'));
+const grip = await centerOf('.ed-grip');
+await drag(grip, 0, 50);
+const f3 = await page.evaluate(() => edgePts('F3'));
+C.check(f3.length > 2 && f3.some(q => q.y > 160), `dragging a segment reshapes the arrow (${f3.length} points)`);
+C.check(await page.evaluate(() => [...STATE.model.doc.getElementsByTagNameNS(DI, 'BPMNEdge')].some(e => e.getAttribute('bpmnElement') === 'F3' && isManualEdge(e))), 'reshaped arrow is marked bench:route="manual"');
+await page.evaluate(() => moveNodes(['Task_Approve'], 0, 20));
+const f3b = await page.evaluate(() => edgePts('F3'));
+C.check(f3b.length === f3.length && f3b[0].x === f3[0].x && f3b[1].y === f3[1].y, 'moving an end keeps the hand-made route, only the end follows');
+await page.evaluate(() => selectEdge('F3'));
+const ends = await page.evaluate(() => [...document.querySelectorAll('.ed-end')].map(e => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }));
+const hr = await centerOf('.node[data-id="Task_HumanReview"]');
+await drag(ends[1], hr.x - ends[1].x, hr.y - ends[1].y);
+C.check(await page.evaluate(() => { const f = STATE.model.flowsById.get('F3'); return f.targetRef === 'Task_HumanReview' && STATE.model.nodesById.get('Task_HumanReview').incoming.includes('F3') && !STATE.model.nodesById.get('Task_Approve').incoming.includes('F3'); }), 'dragging an arrow end onto another element reconnects it (refs and incoming lists)');
+
+// ---- create, connect, rename, retype, boundary, delete (#10) ----
+await load(page, 'examples/02b-lane-inheritance-clean.bpmn');
+await page.keyboard.press('e');
+const toScreen = (x, y) => page.evaluate(([x, y]) => { const v = STATE.view, svg = $('#canvas'); const q = svg.createSVGPoint(); q.x = x * v.k + v.tx; q.y = y * v.k + v.ty; const r = q.matrixTransform(svg.getScreenCTM()); return { x: r.x, y: r.y }; }, [x, y]);
+const human = await page.evaluate(() => ({ ...STATE.diag.lanes.find(l => l.id === 'Lane_Human') }));
+await page.click('#palette button[data-key="serviceTask"]');
+const spot = await toScreen(human.x + 500, human.y + human.h / 2);
+await page.mouse.click(spot.x, spot.y);
+const made = await page.evaluate(() => { const n = STATE.model.nodesById.get(STATE.selectedId); return n && { id: n.id, local: n.local, lane: n.laneId }; });
+C.check(made && made.local === 'serviceTask' && made.lane === 'Lane_Human', 'palette + click places a service task in the lane under the pointer');
+await page.evaluate(() => { ED.sel = new Set(['Task_Approve']); select('Task_Approve'); });
+const conn = await centerOf('.ed-conn'), tgt = await centerOf(`.node[data-id="${made.id}"]`);
+await drag(conn, tgt.x - conn.x, tgt.y - conn.y);
+C.check(await page.evaluate(id => STATE.model.nodesById.get(id).incoming.length === 1, made.id), 'dragging the connect handle onto an element adds a sequence flow');
+await page.evaluate(id => { ED.sel = new Set([id]); select(id); }, made.id);
+const conn2 = await centerOf('.ed-conn');
+await drag(conn2, 200, 0);
+const app = await page.evaluate(() => { const n = STATE.model.nodesById.get(STATE.selectedId); return { id: n.id, incoming: n.incoming.length }; });
+C.check(app.id !== made.id && app.incoming === 1, 'dragging the connect handle to empty space appends a connected task');
+await page.keyboard.press('F2'); await page.keyboard.type('Notify customer'); await page.keyboard.press('Enter');
+C.check(await page.evaluate(id => STATE.model.nodesById.get(id).name, app.id) === 'Notify customer', 'F2 renames in place');
+await page.selectOption('.edit-fields select', 'userTask');
+C.check(await page.evaluate(id => STATE.model.nodesById.get(id).local, app.id) === 'userTask', 'inspector changes the task type, keeping the id');
+await page.evaluate(id => addBoundary(id, 'timerEventDefinition'), app.id);
+await page.evaluate(id => { ED.sel = new Set([id]); select(id); }, app.id);
+await page.keyboard.press('Delete');
+C.check(await page.evaluate(id => !STATE.model.nodesById.has(id) && ![...STATE.model.nodesById.values()].some(n => n.attachedToRef === id) && ![...STATE.model.flowsById.values()].some(f => f.targetRef === id), app.id), 'Delete removes the element, its boundary events and its arrows');
+C.check(await page.evaluate(id => STATE.model.nodesById.get(id).outgoing.length === 0, made.id), '…and the incoming/outgoing references at the other end');
+
 // ---- the edited document is still valid BPMN + BPMNx ----
 const edited = await page.evaluate(() => STATE.srcText);
 const dir = mkdtempSync(join(tmpdir(), 'bench-e2e-'));

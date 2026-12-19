@@ -25,6 +25,18 @@ Tracked in the [v1.3 milestone](https://github.com/SergioMEsteves/bpmnx.org/mile
     shape and only their ends move;
   - undo/redo (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Y), unsaved-changes marker and
     a warning before leaving or opening another file.
+  - arrows: select one to drag its segments (ends slide along their shape or
+    get a stub), drag an end onto another element to reconnect, double-click
+    a segment to remove a bend, *Re-route* to hand it back to the router.
+    Hand-made routes carry `bench:route="manual"` on their `BPMNEdge`. (#9)
+  - palette: start, end, timer and message waits, task, user and service
+    tasks, exclusive and parallel gateways; the drop point picks the process,
+    lane and sub-process. Drag the ● beside a selected element onto another to
+    connect (sequence flow, or message flow across pools), or into empty space
+    to append a connected task. Double-click or F2 renames, Del deletes (with
+    boundary events, arrows and every reference). The inspector's *edit* block
+    sets name, type, event trigger, flow condition and default branch, and adds
+    boundary events. (#10)
 - **Bench, fixes:** the speed selector had no effect (every speed ran at 0.5×).
 - **Tests:** Playwright E2E for the token animation and the editor
   (`tests/e2e/`), run in CI; `tests/fixtures/bench/parallel-join.bpmn`.

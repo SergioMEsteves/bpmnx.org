@@ -122,14 +122,31 @@
   .tool.neutral{background:var(--raised);color:var(--ink);border:1px solid var(--line2)}
   .insp-head .chip+.chip{margin-left:6px}
   /* canvas controls + collapsible side panel */
-  .editbar{position:absolute;left:14px;top:14px;z-index:4;display:none;align-items:center;gap:8px;
+  .editbar{position:absolute;left:14px;top:14px;z-index:4;display:none;max-width:calc(100% - 330px);align-items:center;gap:8px;
     background:rgba(22,26,34,.96);border:1px solid var(--line2);border-radius:10px;padding:5px 8px;font-size:12px}
   body.editing .editbar{display:flex}
   .editbar button{background:var(--raised2);border:1px solid var(--line2);color:var(--ink);border-radius:7px;padding:5px 10px;font-size:12px}
   .editbar button:disabled{opacity:.4;cursor:default}
   .editbar .tag{font-family:var(--font-mono);font-size:10.5px;color:var(--faint)}
   .editbar .tag.dirty{color:var(--warn)}
-  .editbar .hint{color:var(--faint);font-size:11px}
+  .editbar button{white-space:nowrap}
+  .editbar .q{border-radius:50%;width:24px;height:24px;padding:0;cursor:help}
+  .palette{position:absolute;left:14px;top:62px;z-index:4;display:none;flex-direction:column;gap:2px;
+    background:rgba(22,26,34,.96);border:1px solid var(--line2);border-radius:10px;padding:4px}
+  body.editing .palette{display:flex}
+  .palette button{width:34px;height:32px;background:transparent;border:0;border-radius:7px;color:var(--ink);font-size:16px}
+  .palette button:hover{background:var(--raised2)}
+  .palette button.on{background:var(--escal);color:var(--bg)}
+  #canvas.placing{cursor:crosshair !important}
+  .ed-conn{fill:#161A22;stroke:#43C7A6;stroke-width:2;cursor:crosshair}
+  .ed-conn:hover{fill:#43C7A6}
+  .ed-conn-line{stroke:#43C7A6;stroke-width:1.4;pointer-events:none}
+  .ed-inline{position:absolute;z-index:30;width:180px;padding:5px 8px;border-radius:7px;border:1px solid var(--escal);
+    background:#0F1218;color:var(--ink);font:13px var(--font-ui);outline:none}
+  .edit-fields{background:rgba(177,151,252,.05);border:1px solid rgba(177,151,252,.25);border-radius:10px;padding:8px 10px 10px}
+  .ef-row{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
+  .ef-row input:not([type=checkbox]),.ef-row select{width:100%;background:var(--raised);border:1px solid var(--line2);color:var(--ink);border-radius:6px;padding:5px 7px;font:12px var(--font-ui)}
+  .ef-row input[type=checkbox]{justify-self:start}
   #editBtn.on{background:var(--escal);color:var(--bg);font-weight:600}
   body.editing #tokenLayer{pointer-events:none}
   body.editing .node{cursor:move !important}
@@ -141,6 +158,11 @@
   .ed-band:hover{fill:rgba(177,151,252,.25)}
   .ed-wide{fill:transparent;cursor:ew-resize}
   .ed-wide:hover{fill:rgba(177,151,252,.25)}
+  .ed-seg{fill:transparent}
+  .ed-seg.h,.ed-grip.h{cursor:ns-resize} .ed-seg.v,.ed-grip.v{cursor:ew-resize}
+  .ed-grip{fill:#B197FC;stroke:#161A22;stroke-width:1}
+  .ed-end{fill:#161A22;stroke:#FFD36E;stroke-width:1.6;cursor:crosshair}
+  .ed-route{fill:none;stroke:#B197FC;stroke-width:2;stroke-dasharray:6 4;pointer-events:none}
   .ed-ghost{fill:rgba(177,151,252,.08);stroke:#B197FC;stroke-width:1.2;stroke-dasharray:5 4;pointer-events:none}
   .ed-guide{stroke:#B197FC;stroke-width:1.2;stroke-dasharray:6 4;pointer-events:none}
   .ed-marquee{fill:rgba(177,151,252,.07);stroke:#B197FC;stroke-width:1;stroke-dasharray:3 3;pointer-events:none}
@@ -289,10 +311,17 @@
 <main>
   <div class="canvas-wrap" id="canvasWrap">
     <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div class="palette" id="palette"></div>
     <div class="editbar" id="editBar">
       <button id="undoBtn" disabled>↶ Undo</button><button id="redoBtn" disabled>↷ Redo</button>
+      <button id="rerouteBtn" disabled title="Let the router draw the selected arrow again">⤳ Re-route</button>
       <span class="tag" id="dirtyTag">saved</span>
-      <span class="hint">drag to move · corners resize · lane and pool edges resize · Shift+drag selects · Alt: no snap</span>
+      <button id="helpBtn" class="q" title="Palette (left): click a shape, then click the canvas.
+Drag an element to move it (Alt: no grid snap); Shift-click or Shift-drag to select several; arrow keys nudge.
+Corner handles resize; lane and pool edges resize.
+Drag the ● next to a selected element to another element to connect them, or to empty space to add the next task.
+Select an arrow: drag a segment to reshape, drag an end to reconnect, double-click a segment to remove a bend.
+Double-click or F2 renames. Del deletes. Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo.">?</button>
     </div>
     <div class="legend" id="legend">
       <h4 title="Click to collapse">Reading the canvas ▾</h4>
@@ -2101,6 +2130,7 @@ function renderInspector(){
 
   const main=el('div','insp-body');
   renderBrief(main,n);
+  if(ED.on) renderEditFields(main,n);
   if(n.enh){
     renderResolver(main,n);
     renderAgent(main,n);
@@ -2214,6 +2244,7 @@ function renderEdgeInspector(){
   if(src && /Gateway$/.test(src.local) && src.default===STATE.selectedEdge)
     html+=`<br><br>This is the <b>default</b> branch of ${esc(label(src))}.`;
   note.innerHTML=html; main.appendChild(note);
+  if(ED.on) renderEditFields(main,null);
   body.appendChild(main);
   ins.appendChild(body);
 }
@@ -2790,7 +2821,7 @@ function runTool(t){
    =================================================================== */
 const BENCH_NS='http://bpmnx.org/schema/bench';   // editor bookkeeping on DI only (hand-routed arrows)
 const BENCH_VERSION='1.3';
-const ED={on:false, undo:[], redo:[], dirty:false, drag:null, sel:new Set(), GRID:10, MAXUNDO:200};
+const ED={on:false, undo:[], redo:[], dirty:false, drag:null, armed:null, sel:new Set(), GRID:10, MAXUNDO:200};
 
 function xmlOf(doc){ let out=new XMLSerializer().serializeToString(doc); if(!/^<\?xml/.test(out)) out='<?xml version="1.0" encoding="UTF-8"?>\n'+out; return out; }
 function parseXml(t){ return new DOMParser().parseFromString(t,'application/xml'); }
@@ -2874,7 +2905,7 @@ function setEditMode(on){
     if(applyText(xmlOf(docWithDI()))){ ED.undo.push({text:before,label:'freeze layout'}); ED.redo=[];
       logMsg('sys','✎','edit mode: layout written to BPMNDI so every shape has a fixed position'); renderLog(); }
   } else renderDiagram();
-  if(!on){ ED.sel=new Set(); }
+  if(!on){ ED.sel=new Set(); armPalette(null); }
   updateEditBar();
 }
 function updateEditBar(){
@@ -2883,6 +2914,7 @@ function updateEditBar(){
   if(r){ r.disabled=!ED.redo.length; r.title=ED.redo.length?'Redo '+ED.redo[ED.redo.length-1].label+' (Ctrl+Shift+Z)':'Nothing to redo'; }
   if(s) s.textContent=ED.dirty?'unsaved changes':'saved';
   if(s) s.classList.toggle('dirty',ED.dirty);
+  const rr=$('#rerouteBtn'); if(rr) rr.disabled=!STATE.selectedEdge;
 }
 
 /* ---- geometry helpers ---- */
@@ -3058,6 +3090,363 @@ function minBandEdge(y0, x0, x1){
   return lim;
 }
 
+/* ---- arrows ---- */
+function edgePts(id){ const d=STATE.diag, e=d.edges.find(e=>e.id===id)||d.mfEdges.find(e=>e.id===id); return e?e.pts.map(p=>({x:p.x,y:p.y})):null; }
+function flowById(id){ return STATE.model.flowsById.get(id)||STATE.model.messageFlows.find(f=>f.id===id)||null; }
+function endBox(ref){ return STATE.diag.boxes.get(ref)||poolBox(STATE.diag.pools,ref); }
+const isH=(a,b)=>Math.abs(a.y-b.y)<0.5, isV=(a,b)=>Math.abs(a.x-b.x)<0.5;
+/* write a hand-made route for an arrow and mark it manual, creating its BPMNEdge if needed */
+function setEdgeRoute(id, pts, what){
+  return commit(what||'route arrow',(doc,di)=>{
+    let ed=di.edges.get(id);
+    if(!ed){
+      const plane=doc.getElementsByTagNameNS(DI,'BPMNPlane')[0]; if(!plane) return false;
+      ed=doc.createElementNS(DI,(plane.prefix?plane.prefix+':':'')+'BPMNEdge');
+      ed.setAttribute('id',id+'_di'); ed.setAttribute('bpmnElement',id); plane.appendChild(ed);
+    }
+    setWps(ed,dedupePts(pts)); markManualEdge(ed,true);
+  });
+}
+function rerouteEdge(id){
+  return commit('re-route arrow',(doc,di)=>{ const ed=di.edges.get(id); if(!ed) return false; ed.remove(); });
+}
+/* drag segment i (pts[i]→pts[i+1]) sideways by off; an end slides along its shape,
+   or gets a short stub when the shape has no room left on that side */
+function dragSegment(pts, i, off, src, dst){
+  pts=pts.map(p=>({...p}));
+  const last=pts.length-1, A=pts[i], B=pts[i+1], horiz=isH(A,B);
+  if(!off || (!horiz && !isV(A,B))) return pts;
+  const mv=p=>horiz?{x:p.x,y:p.y+off}:{x:p.x+off,y:p.y};
+  const canSlide=(p,box)=>{ if(!box) return false; const v=horiz?p.y+off:p.x+off;
+    return horiz ? v>box.y+3&&v<box.y+box.h-3 : v>box.x+3&&v<box.x+box.w-3; };
+  const stub=(p,toward)=>{ const dir=(horiz?Math.sign(toward.x-p.x):Math.sign(toward.y-p.y))||1;
+    return horiz?{x:p.x+dir*16,y:p.y}:{x:p.x,y:p.y+dir*16}; };
+  let head, tail;
+  if(i===0 && !canSlide(A,src)){ const s=stub(A,B); head=[A,s,mv(s)]; } else head=[mv(A)];
+  if(i+1===last && !canSlide(B,dst)){ const s=stub(B,A); tail=[mv(s),s,B]; } else tail=[mv(B)];
+  return [...pts.slice(0,i), ...head, ...tail, ...pts.slice(i+2)];
+}
+/* remove a jog: drop segment i and pull the following run into line */
+function collapseSegment(pts, i){
+  const last=pts.length-1; if(i<=0||i+1>=last) return null;
+  pts=pts.map(p=>({...p}));
+  const a=pts[i-1], b=pts[i], c=pts[i+1], dnext=pts[i+2];
+  // segment b→c is the jog; a→b and c→d run the same direction
+  if(isV(b,c)){ if(i+2===last) return null; dnext.y=b.y; }
+  else { if(i+2===last) return null; dnext.x=b.x; }
+  pts.splice(i,2);
+  return dedupePts(simplifyOrth(pts));
+}
+function simplifyOrth(pts){
+  const out=[pts[0]];
+  for(let k=1;k<pts.length-1;k++){ const a=out[out.length-1], b=pts[k], c=pts[k+1];
+    if((isH(a,b)&&isH(b,c))||(isV(a,b)&&isV(b,c))) continue; out.push(b); }
+  out.push(pts[pts.length-1]); return out;
+}
+/* the element (or pool, for message flows) under a diagram point */
+function hitTarget(pt, allowPool){
+  let best=null;
+  for(const [id,b] of STATE.diag.boxes){ const n=STATE.model.nodesById.get(id);
+    if(pt.x>=b.x-4&&pt.x<=b.x+b.w+4&&pt.y>=b.y-4&&pt.y<=b.y+b.h+4 && (!best||b.w*b.h<best.a)) best={id,a:b.w*b.h}; }
+  if(!best && allowPool) for(const p of STATE.diag.pools) if(pt.x>=p.x&&pt.x<=p.x+p.w&&pt.y>=p.y&&pt.y<=p.y+p.h) return p.id;
+  return best&&best.id;
+}
+function reconnect(flowId, atStart, newRef){
+  const m=STATE.model, f=flowById(flowId); if(!f) return false;
+  const old=atStart?f.sourceRef:f.targetRef; if(!newRef||newRef===old) return false;
+  const isSeq=m.flowsById.has(flowId);
+  if(isSeq){
+    const n=m.nodesById.get(newRef);
+    if(!n){ logMsg('err','✕','a sequence flow must connect two elements'); renderLog(); return false; }
+    if(n.processId!==f.processId){ logMsg('err','✕','a sequence flow cannot leave its pool; use a message flow'); renderLog(); return false; }
+    if(atStart && n.local==='endEvent' || !atStart && (n.local==='startEvent'||n.local==='boundaryEvent')){
+      logMsg('err','✕',`${n.local} cannot ${atStart?'start':'receive'} a sequence flow`); renderLog(); return false; }
+  }
+  const nn=m.nodesById.get(newRef)||m.participantsById.get(newRef);
+  return commit(`reconnect arrow to ${nn&&nn.name||newRef}`,(doc,di)=>{
+    const fe=bpmnEl(doc,flowId); if(!fe) return false;
+    fe.setAttribute(atStart?'sourceRef':'targetRef',newRef);
+    if(isSeq){
+      const tag=atStart?'outgoing':'incoming';
+      const oe=bpmnEl(doc,old); if(oe){ kids(oe,BPMN,tag).filter(x=>txt(x)===flowId).forEach(x=>x.remove());
+        if(atStart && oe.getAttribute('default')===flowId) oe.removeAttribute('default'); }
+      const ne=bpmnEl(doc,newRef); if(ne) addFlowRef(doc,ne,tag,flowId);
+    }
+    const ed=di.edges.get(flowId); if(ed) ed.remove();          // the router draws the new connection
+  });
+}
+/* <incoming>/<outgoing> go first in a flow node, incoming before outgoing (BPMN schema order) */
+function addFlowRef(doc, nodeEl, tag, flowId){
+  const pre=nodeEl.prefix?nodeEl.prefix+':':'';
+  const r=doc.createElementNS(BPMN,pre+tag); r.textContent=flowId;
+  const ins=kids(nodeEl,BPMN,'incoming'), outs=kids(nodeEl,BPMN,'outgoing');
+  let anchor;
+  if(tag==='incoming') anchor = ins.length ? ins[ins.length-1].nextSibling : (outs[0]||firstFlowChild(nodeEl));
+  else anchor = outs.length ? outs[outs.length-1].nextSibling : (ins.length?ins[ins.length-1].nextSibling:firstFlowChild(nodeEl));
+  nodeEl.insertBefore(r, anchor||null);
+}
+/* first child that must come after incoming/outgoing (documentation and extensionElements come before) */
+function firstFlowChild(nodeEl){
+  return [...nodeEl.childNodes].find(c=>c.nodeType===1 && !(c.namespaceURI===BPMN&&(c.localName==='documentation'||c.localName==='extensionElements'||c.localName==='incoming'||c.localName==='outgoing')))||null;
+}
+function drawEdgeHandles(ov){
+  const id=STATE.selectedEdge, pts=id&&edgePts(id); if(!pts||pts.length<2) return;
+  for(let i=0;i<pts.length-1;i++){
+    const a=pts[i], b=pts[i+1], h=isH(a,b), v=isV(a,b); if(!h&&!v) continue;
+    const L=Math.hypot(b.x-a.x,b.y-a.y); if(L<6) continue;
+    ov.appendChild(svgNode('rect',{class:'ed-seg '+(h?'h':'v'),'data-seg':i,
+      x:Math.min(a.x,b.x)-(h?0:5), y:Math.min(a.y,b.y)-(h?5:0), width:h?Math.abs(b.x-a.x):10, height:h?10:Math.abs(b.y-a.y)}));
+    if(L>24){ const mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
+      ov.appendChild(svgNode('rect',{class:'ed-grip '+(h?'h':'v'),'data-seg':i,x:mx-(h?7:3),y:my-(h?3:7),width:h?14:6,height:h?6:14,rx:2})); }
+  }
+  [[0,pts[0]],[1,pts[pts.length-1]]].forEach(([end,p])=>
+    ov.appendChild(svgNode('circle',{class:'ed-end','data-end':end,cx:p.x,cy:p.y,r:5.5})));
+}
+
+/* ---- create, delete, retype, rename (#10) ---- */
+const PALETTE=[
+  {key:'startEvent', icon:'○', label:'Start event'},
+  {key:'endEvent', icon:'◉', label:'End event'},
+  {key:'intermediateCatchEvent:timerEventDefinition', icon:'◷', label:'Timer (wait)'},
+  {key:'intermediateCatchEvent:messageEventDefinition', icon:'✉', label:'Message (wait)'},
+  {key:'task', icon:'▭', label:'Task'},
+  {key:'userTask', icon:'☺', label:'User task (human)'},
+  {key:'serviceTask', icon:'⚙', label:'Service task (system or agent)'},
+  {key:'exclusiveGateway', icon:'✕', label:'Exclusive gateway (decision)'},
+  {key:'parallelGateway', icon:'+', label:'Parallel gateway (split / join)'},
+];
+const TASK_CHOICES=['task','userTask','serviceTask','scriptTask','businessRuleTask','sendTask','receiveTask','manualTask'];
+const GATEWAY_CHOICES=['exclusiveGateway','parallelGateway','inclusiveGateway','eventBasedGateway'];
+const EVENT_DEFS=['','messageEventDefinition','timerEventDefinition','signalEventDefinition','conditionalEventDefinition',
+  'errorEventDefinition','escalationEventDefinition','terminateEventDefinition'];
+const BOUNDARY_DEFS=['timerEventDefinition','errorEventDefinition','escalationEventDefinition','messageEventDefinition','signalEventDefinition','conditionalEventDefinition'];
+const humanType=t=>t.replace(/EventDefinition$/,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,c=>c.toUpperCase())||'None';
+function sizeFor(local){ return /Gateway$/.test(local)?{w:50,h:50}:/Event$/.test(local)?{w:36,h:36}:{w:110,h:80}; }
+
+function newId(doc, prefix){
+  const used=new Set([...doc.getElementsByTagName('*')].map(e=>e.getAttribute&&e.getAttribute('id')).filter(Boolean));
+  for(let i=1;;i++){ const id=`${prefix}_${i}`; if(!used.has(id)) return id; }
+}
+function bpmnPrefix(doc){ return doc.documentElement.prefix||doc.documentElement.lookupPrefix(BPMN)||'bpmn'; }
+function mkBpmn(doc, local, attrs){
+  const p=bpmnPrefix(doc), e=doc.createElementNS(BPMN,(p?p+':':'')+local);
+  for(const k in attrs||{}) if(attrs[k]!=null) e.setAttribute(k,attrs[k]); return e;
+}
+/* insert a flow element into a process or sub-process: after lane sets and existing flow
+   elements, before artifacts and resource roles (BPMN schema order) */
+const AFTER_FLOW=new Set(['textAnnotation','association','group','resourceRole','performer','humanPerformer','potentialOwner','correlationSubscription','supports']);
+function insertFlowElement(container, e){
+  const before=[...container.childNodes].find(c=>c.nodeType===1&&c.namespaceURI===BPMN&&AFTER_FLOW.has(c.localName));
+  container.insertBefore(e, before||null);
+}
+function addShape(doc, id, b, extra){
+  const plane=doc.getElementsByTagNameNS(DI,'BPMNPlane')[0];
+  const dp=plane.prefix?plane.prefix+':':'';
+  const sh=doc.createElementNS(DI,dp+'BPMNShape'); sh.setAttribute('id',id+'_di'); sh.setAttribute('bpmnElement',id);
+  for(const k in extra||{}) sh.setAttribute(k,extra[k]);
+  const dcp=plane.lookupPrefix(DC)||'dc';
+  if(!plane.lookupPrefix(DC)) doc.documentElement.setAttributeNS('http://www.w3.org/2000/xmlns/','xmlns:dc',DC);
+  const bo=doc.createElementNS(DC,dcp+':Bounds'); sh.appendChild(bo);
+  plane.appendChild(sh); setB(sh,b); return sh;
+}
+/* where a new element dropped at pt belongs: {processId, parentId (sub-process), lane} */
+function containerAt(pt){
+  const m=STATE.model, d=STATE.diag;
+  let sub=null;
+  for(const n of m.nodesById.values()){
+    if(!SUBPROC_TYPES.has(n.local) || ![...m.nodesById.values()].some(c=>c.parentId===n.id)) continue;
+    const b=d.boxes.get(n.id); if(b&&pt.x>=b.x&&pt.x<=b.x+b.w&&pt.y>=b.y&&pt.y<=b.y+b.h&&(!sub||b.w*b.h<sub.a)) sub={id:n.id,pid:n.processId,a:b.w*b.h};
+  }
+  if(sub) return {processId:sub.pid, parentId:sub.id, lane:null};
+  for(const l of d.lanes){ if(pt.x>=l.x&&pt.x<=l.x+l.w&&pt.y>=l.y&&pt.y<=l.y+l.h){ const lane=m.lanesById.get(l.id); const inner=laneAt(pt,lane.processId); return {processId:lane.processId, parentId:null, lane:inner}; } }
+  for(const p of d.pools){ if(pt.x>=p.x&&pt.x<=p.x+p.w&&pt.y>=p.y&&pt.y<=p.y+p.h){ const part=m.participantsById.get(p.id);
+    return part&&part.processRef&&m.processesById.has(part.processRef) ? {processId:part.processRef,parentId:null,lane:null} : {blackBox:part}; } }
+  if(d.pools.length) return null;
+  const procs=[...m.processesById.keys()]; return procs.length?{processId:procs[0],parentId:null,lane:null}:null;
+}
+function createElementAt(key, pt, connectFrom){
+  const [local,def]=key.split(':'), sz=sizeFor(local);
+  const at=containerAt(pt);
+  if(!at || at.blackBox){ logMsg('err','✕',at&&at.blackBox?`${at.blackBox.name||at.blackBox.id} is a black-box pool: it has no process to hold elements`:'drop inside a pool'); renderLog(); return null; }
+  const c={x:snap(pt.x,ED.GRID), y:snap(pt.y,ED.GRID)};
+  let made=null;
+  commit(`add ${humanType(def||'')!=='None'&&def?humanType(def)+' ':''}${humanType(local)}`,(doc,di)=>{
+    const container=bpmnEl(doc, at.parentId||at.processId); if(!container) return false;
+    const pref=/Gateway$/.test(local)?'Gateway':/Event$/.test(local)?'Event':'Activity';
+    const id=newId(doc,pref);
+    const e=mkBpmn(doc,local,{id, name:/Gateway$/.test(local)||local==='endEvent'||local==='startEvent'?null:'New '+humanType(local).toLowerCase()});
+    if(def) e.appendChild(mkBpmn(doc,def,{id:newId(doc,'EventDefinition')}));
+    insertFlowElement(container,e);
+    addShape(doc,id,{x:c.x-sz.w/2,y:c.y-sz.h/2,w:sz.w,h:sz.h}, /Gateway$/.test(local)?{isMarkerVisible:'true'}:null);
+    if(at.lane) setLane(doc,id,at.lane);
+    if(connectFrom) addSequenceFlow(doc, connectFrom, id);
+    made=id;
+  });
+  if(made){ ED.sel=new Set([made]); select(made); }
+  return made;
+}
+function addSequenceFlow(doc, from, to, name){
+  const m=STATE.model, src=bpmnEl(doc,from), dst=bpmnEl(doc,to);
+  const proc=bpmnEl(doc, m.nodesById.get(from).parentId||m.nodesById.get(from).processId);
+  const id=newId(doc,'Flow');
+  insertFlowElement(proc, mkBpmn(doc,'sequenceFlow',{id, name:name||null, sourceRef:from, targetRef:to}));
+  addFlowRef(doc,src,'outgoing',id); addFlowRef(doc,dst,'incoming',id);
+  return id;
+}
+function addMessageFlow(doc, from, to){
+  let collab=doc.getElementsByTagNameNS(BPMN,'collaboration')[0]; if(!collab) return null;
+  const id=newId(doc,'MessageFlow'), e=mkBpmn(doc,'messageFlow',{id, sourceRef:from, targetRef:to});
+  const before=[...collab.childNodes].find(c=>c.nodeType===1&&c.namespaceURI===BPMN&&!['participant','messageFlow'].includes(c.localName)&&c.localName!=='documentation'&&c.localName!=='extensionElements');
+  collab.insertBefore(e, before||null); return id;
+}
+function poolOfRef(ref){ const m=STATE.model; if(m.participantsById.has(ref)) return ref; const n=m.nodesById.get(ref); return n&&n.participantId||null; }
+function connect(from, to){
+  const m=STATE.model, a=m.nodesById.get(from), b=m.nodesById.get(to);
+  if(!a || from===to) return false;
+  if(b && a.processId===b.processId && (a.parentId||null)===(b.parentId||null)){
+    if(a.local==='endEvent'){ logMsg('err','✕','an end event has no outgoing flow'); renderLog(); return false; }
+    if(b.local==='startEvent'||b.local==='boundaryEvent'){ logMsg('err','✕',`a ${b.local} has no incoming flow`); renderLog(); return false; }
+    if(a.outgoing.some(fid=>m.flowsById.get(fid)?.targetRef===to)){ logMsg('sys','sys','those two are already connected'); renderLog(); return false; }
+    return commit(`connect ${label0(a)} → ${label0(b)}`,doc=>{ addSequenceFlow(doc,from,to); });
+  }
+  const pa=poolOfRef(from), pb=poolOfRef(to);
+  if(pa && pb && pa!==pb) return commit(`message flow ${label0(a)} → ${(b&&label0(b))||m.participantsById.get(to)?.name||to}`,doc=>{ if(!addMessageFlow(doc,from,to)) return false; });
+  logMsg('err','✕', b&&a.processId===b.processId ? 'a sequence flow cannot cross a sub-process border' : 'elements in different processes connect with a message flow between pools'); renderLog();
+  return false;
+}
+function deleteSelection(){
+  const m=STATE.model;
+  if(STATE.selectedEdge){ const id=STATE.selectedEdge; STATE.selectedEdge=null; return removeThings(new Set(), new Set([id]), 'delete arrow'); }
+  const ids=new Set(ED.sel); if(STATE.selectedId) ids.add(STATE.selectedId);
+  if(!ids.size) return false;
+  const all=withRiders(ids);
+  const flows=new Set(allFlows().filter(f=>all.has(f.sourceRef)||all.has(f.targetRef)).map(f=>f.id));
+  const n0=[...ids].map(id=>m.nodesById.get(id)).filter(Boolean);
+  ED.sel=new Set(); STATE.selectedId=null;
+  return removeThings(all, flows, n0.length===1?'delete '+label0(n0[0]):`delete ${n0.length} elements`);
+}
+function removeThings(nodeIds, flowIds, what){
+  const m=STATE.model;
+  // references the BPMNx extension makes to removed elements are left for the validator to report
+  const dangling=[...m.nodesById.values()].filter(n=>n.enh&&!nodeIds.has(n.id)&&
+    [...(n.enh.escalations||[]).map(s=>s.targetRef),...(n.enh.reviews||[]).map(r=>r.onFailRef)].some(r=>nodeIds.has(r)));
+  const ok=commit(what,(doc,di)=>{
+    for(const fid of flowIds){
+      const f=flowById(fid); const fe=bpmnEl(doc,fid); if(fe) fe.remove();
+      const ed=di.edges.get(fid); if(ed) ed.remove();
+      if(f && m.flowsById.has(fid)){
+        const s=bpmnEl(doc,f.sourceRef), t=bpmnEl(doc,f.targetRef);
+        if(s){ kids(s,BPMN,'outgoing').filter(x=>txt(x)===fid).forEach(x=>x.remove()); if(s.getAttribute('default')===fid) s.removeAttribute('default'); }
+        if(t) kids(t,BPMN,'incoming').filter(x=>txt(x)===fid).forEach(x=>x.remove());
+      }
+    }
+    for(const id of nodeIds){
+      const e=bpmnEl(doc,id); if(e) e.remove();
+      const sh=di.shapes.get(id); if(sh) sh.remove();
+    }
+    for(const r of [...doc.getElementsByTagNameNS(BPMN,'flowNodeRef')]) if(nodeIds.has(txt(r))) r.remove();
+  });
+  if(ok && dangling.length){ logMsg('escal','⚠',`check the escalation or review targets of ${dangling.map(label0).join(', ')}: they pointed at a deleted element`); renderLog(); }
+  return ok;
+}
+function retype(id, local, def){
+  const n=STATE.model.nodesById.get(id); if(!n) return false;
+  return commit(`change ${label0(n)} to ${humanType(local)}${def!==undefined?` (${humanType(def)})`:''}`,doc=>{
+    let e=bpmnEl(doc,id); if(!e) return false;
+    if(e.localName!==local){
+      const ne=mkBpmn(doc,local);
+      for(const a of [...e.attributes]) ne.setAttributeNS(a.namespaceURI,a.name,a.value);
+      while(e.firstChild) ne.appendChild(e.firstChild);
+      e.parentNode.replaceChild(ne,e); e=ne;
+      if(local==='parallelGateway'||local==='eventBasedGateway') e.removeAttribute('default');
+    }
+    if(def!==undefined){
+      [...e.childNodes].filter(c=>c.nodeType===1&&/EventDefinition$/.test(c.localName)).forEach(c=>c.remove());
+      if(def) e.appendChild(mkBpmn(doc,def,{id:newId(doc,'EventDefinition')}));
+    }
+  });
+}
+function setAttr(id, attr, value, what){
+  return commit(what,doc=>{ const e=bpmnEl(doc,id); if(!e) return false;
+    if(value==null||value==='') e.removeAttribute(attr); else e.setAttribute(attr,value); });
+}
+function rename(id, name){ const t=flowById(id)||STATE.model.nodesById.get(id); return setAttr(id,'name',name.trim(),`rename ${t&&t.name||id} → ${name.trim()||'(no name)'}`); }
+function setCondition(fid, text){
+  return commit('edit condition',doc=>{
+    const fe=bpmnEl(doc,fid); if(!fe) return false;
+    kids(fe,BPMN,'conditionExpression').forEach(c=>c.remove());
+    if(text.trim()){ const c=mkBpmn(doc,'conditionExpression');
+      c.setAttributeNS('http://www.w3.org/2001/XMLSchema-instance','xsi:type','bpmn:tFormalExpression');
+      c.textContent=text.trim(); fe.appendChild(c); }
+  });
+}
+function setDefaultFlow(fid, on){
+  const f=STATE.model.flowsById.get(fid); if(!f) return false;
+  return setAttr(f.sourceRef,'default',on?fid:null, on?'make default branch':'clear default branch');
+}
+function addBoundary(hostId, def){
+  const host=STATE.model.nodesById.get(hostId), hb=STATE.diag.boxes.get(hostId); if(!host||!hb) return null;
+  const count=[...STATE.model.nodesById.values()].filter(n=>n.attachedToRef===hostId).length;
+  let made=null;
+  commit(`add ${humanType(def).toLowerCase()} boundary event on ${label0(host)}`,(doc,di)=>{
+    const id=newId(doc,'Boundary');
+    const e=mkBpmn(doc,'boundaryEvent',{id, name:humanType(def), attachedToRef:hostId, cancelActivity:def==='errorEventDefinition'?null:'true'});
+    e.appendChild(mkBpmn(doc,def,{id:newId(doc,'EventDefinition')}));
+    const container=bpmnEl(doc, host.parentId||host.processId); insertFlowElement(container,e);
+    const cx=Math.min(hb.x+hb.w-18, hb.x+28+count*44);
+    addShape(doc,id,{x:cx-18,y:hb.y+hb.h-18,w:36,h:36});
+    const lane=host.laneId&&STATE.model.lanesById.get(host.laneId); if(lane) setLane(doc,id,lane);
+    made=id;
+  });
+  if(made){ ED.sel=new Set([made]); select(made); }
+  return made;
+}
+/* inline rename over the canvas */
+function inlineRename(id){
+  const n=STATE.model.nodesById.get(id)||flowById(id); if(!n) return;
+  const g=document.querySelector(`.node[data-id="${CSS.escape(id)}"]`); if(!g) return;
+  const r=g.getBoundingClientRect(), wr=$('#canvasWrap').getBoundingClientRect();
+  const inp=el('input','ed-inline'); inp.value=n.name||'';
+  inp.style.cssText=`left:${Math.max(4,r.left-wr.left+r.width/2-90)}px;top:${r.top-wr.top+r.height/2-14}px`;
+  $('#canvasWrap').appendChild(inp); inp.focus(); inp.select();
+  let done=false;
+  const finish=ok=>{ if(done) return; done=true; const v=inp.value; inp.remove(); if(ok && v!==(n.name||'')) rename(id,v); };
+  inp.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Enter') finish(true); else if(e.key==='Escape') finish(false); });
+  inp.addEventListener('blur',()=>finish(true));
+}
+/* the editing block at the top of the inspector */
+function renderEditFields(root, n){
+  const sec=el('section','block edit-fields'); sec.innerHTML='<div class="eyebrow">edit</div>';
+  const row=(lab,ctl)=>{ const r=el('label','ef-row'); const s=el('span'); s.textContent=lab; r.appendChild(s); r.appendChild(ctl); sec.appendChild(r); return ctl; };
+  const input=(val,on)=>{ const i=el('input'); i.value=val||''; i.addEventListener('change',()=>on(i.value)); i.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Enter') i.blur(); }); return i; };
+  const choose=(opts,val,on)=>{ const s=el('select'); opts.forEach(([v,t])=>{ const o=el('option'); o.value=v; o.textContent=t; s.appendChild(o); }); s.value=val; s.addEventListener('change',()=>on(s.value)); return s; };
+  const flow=STATE.selectedEdge&&flowById(STATE.selectedEdge);
+  if(flow){
+    row('Name', input(flow.name,v=>rename(flow.id,v)));
+    const seq=STATE.model.flowsById.get(flow.id), src=seq&&STATE.model.nodesById.get(seq.sourceRef);
+    if(src && /^(exclusive|inclusive)Gateway$/.test(src.local)){
+      row('Condition', input(seq.condition,v=>setCondition(flow.id,v)));
+      const cb=el('input'); cb.type='checkbox'; cb.checked=src.default===flow.id; cb.addEventListener('change',()=>setDefaultFlow(flow.id,cb.checked));
+      row('Default branch', cb);
+    }
+  } else if(n){
+    row('Name', input(n.name,v=>rename(n.id,v)));
+    if(TASK_TYPES.has(n.local)&&n.local!=='callActivity') row('Type', choose(TASK_CHOICES.map(t=>[t,humanType(t)]),n.local,v=>retype(n.id,v)));
+    else if(/Gateway$/.test(n.local)) row('Type', choose(GATEWAY_CHOICES.map(t=>[t,humanType(t)]),n.local,v=>retype(n.id,v)));
+    else if(/Event$/.test(n.local)){
+      if(n.local!=='boundaryEvent') row('Event', choose(['startEvent','intermediateCatchEvent','intermediateThrowEvent','endEvent'].map(t=>[t,humanType(t)]),n.local,v=>retype(n.id,v)));
+      row('Trigger', choose((n.local==='boundaryEvent'?BOUNDARY_DEFS:EVENT_DEFS).map(t=>[t,humanType(t)]),n.eventDefs[0]||'',v=>retype(n.id,n.local,v)));
+    }
+    if(TASK_TYPES.has(n.local)||SUBPROC_TYPES.has(n.local))
+      row('Boundary', choose([['','Add a boundary event…'],...BOUNDARY_DEFS.map(t=>[t,humanType(t)])],'',v=>{ if(v) addBoundary(n.id,v); }));
+  } else return;
+  const acts=el('div','insp-actions');
+  const del=el('button','btn ghost'); del.textContent='🗑 Delete'; del.title='Delete (Del / Backspace)'; del.onclick=deleteSelection; acts.appendChild(del);
+  if(flow){ const rr=el('button','btn ghost'); rr.textContent='⤳ Re-route'; rr.onclick=()=>rerouteEdge(flow.id); acts.appendChild(rr); }
+  sec.appendChild(acts);
+  root.insertBefore(sec, root.firstChild);
+}
+
 /* ---- drawing the edit affordances ---- */
 function drawEditOverlay(root){
   const d=STATE.diag, ov=svgNode('g',{id:'editOverlay'});
@@ -3074,10 +3463,17 @@ function drawEditOverlay(root){
   for(const id of sel){
     const b=d.boxes.get(id), n=STATE.model.nodesById.get(id); if(!b||!n) continue;
     ov.appendChild(svgNode('rect',{class:'ed-sel',x:b.x-5,y:b.y-5,width:b.w+10,height:b.h+10,rx:4}));
+    if(sel.size===1 && n.local!=='endEvent'){
+      ov.appendChild(svgNode('line',{class:'ed-conn-line',x1:b.x+b.w+5,y1:b.y+b.h/2,x2:b.x+b.w+14,y2:b.y+b.h/2}));
+      const c=svgNode('circle',{class:'ed-conn','data-for':id,cx:b.x+b.w+20,cy:b.y+b.h/2,r:6.5}); 
+      const t=svgNode('title'); t.textContent='Drag to an element to connect, or to empty space to add the next task'; c.appendChild(t); ov.appendChild(c);
+    }
     if(sel.size===1 && resizable(n)) for(const [c,x,y] of [['nw',b.x,b.y],['ne',b.x+b.w,b.y],['sw',b.x,b.y+b.h],['se',b.x+b.w,b.y+b.h]])
       ov.appendChild(svgNode('rect',{class:'ed-h','data-corner':c,'data-for':id,x:x-5,y:y-5,width:10,height:10,rx:2}));
   }
+  drawEdgeHandles(ov);
   root.appendChild(ov);
+  updateEditBar();
 }
 
 /* ---- pointer handling in edit mode ---- */
@@ -3086,6 +3482,11 @@ function edPointerDown(e){
   const t=e.target, svg=$('#canvas'), p=diagPoint(e.clientX,e.clientY);
   const start=(drag)=>{ ED.drag=Object.assign({p0:p, moved:false, pid:e.pointerId},drag);
     try{svg.setPointerCapture(e.pointerId);}catch(_){} e.stopPropagation(); e.preventDefault(); };
+  if(ED.armed){
+    const key=ED.armed; armPalette(null); e.stopPropagation(); e.preventDefault();
+    createElementAt(key, p); STATE._panMoved=true; return;
+  }
+  if(t.classList.contains('ed-conn')) return start({type:'conn', from:t.getAttribute('data-for')});
   if(t.classList.contains('ed-h')){ const id=t.getAttribute('data-for');
     return start({type:'resize', id, corner:t.getAttribute('data-corner'), b0:{...STATE.diag.boxes.get(id)}}); }
   if(t.classList.contains('ed-band')){ const y0=+t.getAttribute('data-band');
@@ -3093,6 +3494,10 @@ function edPointerDown(e){
   if(t.classList.contains('ed-wide')){ const id=t.getAttribute('data-pool'), pb=STATE.diag.pools.find(x=>x.id===id);
     let lim=pb.x+120; for(const b of STATE.diag.boxes.values()) if(b.y>=pb.y&&b.y<pb.y+pb.h&&b.x>=pb.x) lim=Math.max(lim,b.x+b.w+16);
     return start({type:'wide', id, right:pb.x+pb.w, min:lim}); }
+  if(t.classList.contains('ed-seg')||t.classList.contains('ed-grip'))
+    return start({type:'seg', i:+t.getAttribute('data-seg'), pts0:edgePts(STATE.selectedEdge)});
+  if(t.classList.contains('ed-end'))
+    return start({type:'end', end:+t.getAttribute('data-end'), pts0:edgePts(STATE.selectedEdge)});
   const ng=t.closest&&t.closest('.node');
   if(ng){
     const id=ng.getAttribute('data-id');
@@ -3141,6 +3546,26 @@ function edPointerMove(e){
     let x=Math.max(g.min, g.right+dx); if(!free) x=Math.max(g.min,snap(x,G));
     g.dw=x-g.right;
     const vb=STATE.diag.box; prev.appendChild(svgNode('line',{class:'ed-guide',x1:x,x2:x,y1:vb.y,y2:vb.y+vb.h}));
+  } else if(g.type==='seg'){
+    const a=g.pts0[g.i], b=g.pts0[g.i+1], horiz=isH(a,b);
+    let off=horiz?dy:dx; if(!free){ const c=horiz?a.y:a.x; off=snap(c+off,G)-c; }
+    const f=flowById(STATE.selectedEdge);
+    g.pts=dragSegment(g.pts0, g.i, off, f&&endBox(f.sourceRef), f&&endBox(f.targetRef));
+    prev.appendChild(svgNode('polyline',{class:'ed-route',points:g.pts.map(q=>q.x+','+q.y).join(' ')}));
+  } else if(g.type==='end'){
+    const other=g.end===0?g.pts0[g.pts0.length-1]:g.pts0[0];
+    const f=flowById(STATE.selectedEdge), isMsg=f&&!STATE.model.flowsById.has(f.id);
+    g.target=hitTarget(p,isMsg); g.p=p;
+    prev.appendChild(svgNode('line',{class:'ed-route',x1:other.x,y1:other.y,x2:p.x,y2:p.y}));
+    const tb=g.target&&endBox(g.target);
+    if(tb) prev.appendChild(svgNode('rect',{class:'ed-ghost',x:tb.x-4,y:tb.y-4,width:tb.w+8,height:tb.h+8,rx:6}));
+  } else if(g.type==='conn'){
+    const b=STATE.diag.boxes.get(g.from); g.p=p; g.target=hitTarget(p,true);
+    if(g.target===g.from) g.target=null;
+    prev.appendChild(svgNode('line',{class:'ed-route',x1:b.x+b.w/2,y1:b.y+b.h/2,x2:p.x,y2:p.y}));
+    const tb=g.target&&endBox(g.target);
+    if(tb) prev.appendChild(svgNode('rect',{class:'ed-ghost',x:tb.x-4,y:tb.y-4,width:tb.w+8,height:tb.h+8,rx:6}));
+    else { const sz=sizeFor('task'); prev.appendChild(svgNode('rect',{class:'ed-ghost',x:snap(p.x,G)-sz.w/2,y:snap(p.y,G)-sz.h/2,width:sz.w,height:sz.h,rx:6})); }
   } else if(g.type==='marquee'){
     g.r={x:Math.min(g.p0.x,p.x),y:Math.min(g.p0.y,p.y),w:Math.abs(dx),h:Math.abs(dy)};
     prev.appendChild(svgNode('rect',{class:'ed-marquee',x:g.r.x,y:g.r.y,width:g.r.w,height:g.r.h}));
@@ -3161,18 +3586,48 @@ function edPointerUp(e){
   else if(g.type==='resize' && g.nb) done=resizeNode(g.id, g.nb);
   else if(g.type==='band') done=spaceAt(g.y0, g.dh||0, g.what);
   else if(g.type==='wide') done=widenPool(g.id, g.dw||0);
+  else if(g.type==='seg' && g.pts) done=setEdgeRoute(STATE.selectedEdge, g.pts, 'reshape arrow');
+  else if(g.type==='end') done=reconnect(STATE.selectedEdge, g.end===0, g.target);
+  else if(g.type==='conn'){
+    if(g.target) done=connect(g.from, g.target);
+    else { const at=containerAt(g.p), src=STATE.model.nodesById.get(g.from);
+      if(at && !at.blackBox && at.processId===src.processId && (at.parentId||null)===(src.parentId||null)) done=!!createElementAt('task', g.p, g.from);
+      else { logMsg('err','✕','drop the new task in the same pool (and sub-process) as the element it follows'); renderLog(); } }
+  }
   else if(g.type==='marquee' && g.r){
     for(const [id,b] of STATE.diag.boxes) if(b.x>=g.r.x&&b.y>=g.r.y&&b.x+b.w<=g.r.x+g.r.w&&b.y+b.h<=g.r.y+g.r.h) ED.sel.add(id);
     STATE.selectedId=[...ED.sel][0]||null;
   }
   if(!done){ renderDiagram(); renderInspector(); }
 }
+function edDblClick(e){
+  if(!ED.on) return;
+  const t=e.target, ng=t.closest&&t.closest('.node');
+  if(ng){ e.stopPropagation(); e.preventDefault(); inlineRename(ng.getAttribute('data-id')); return; }
+  if(t.classList&&(t.classList.contains('ed-seg')||t.classList.contains('ed-grip'))){
+    e.stopPropagation(); e.preventDefault();
+    const pts=collapseSegment(edgePts(STATE.selectedEdge), +t.getAttribute('data-seg'));
+    if(pts) setEdgeRoute(STATE.selectedEdge, pts, 'remove bend');
+  }
+}
+function armPalette(key){
+  ED.armed=key||null;
+  document.querySelectorAll('#palette button').forEach(b=>b.classList.toggle('on',b.getAttribute('data-key')===ED.armed));
+  $('#canvas').classList.toggle('placing',!!ED.armed);
+}
+function buildPalette(){
+  const pal=$('#palette'); if(!pal) return;
+  for(const it of PALETTE){ const b=el('button'); b.setAttribute('data-key',it.key); b.textContent=it.icon; b.title=it.label+' (click, then click the canvas)';
+    b.addEventListener('click',()=>armPalette(ED.armed===it.key?null:it.key)); pal.appendChild(b); }
+}
 function edKey(e){
   if(!ED.on) return false;
   const mod=e.ctrlKey||e.metaKey;
   if(mod && (e.key==='z'||e.key==='Z')){ e.preventDefault(); e.shiftKey?redo():undo(); return true; }
   if(mod && (e.key==='y'||e.key==='Y')){ e.preventDefault(); redo(); return true; }
-  if(e.key==='Escape'){ ED.sel=new Set(); clearSelection(); return true; }
+  if(e.key==='Escape'){ if(ED.armed){ armPalette(null); return true; } ED.sel=new Set(); clearSelection(); return true; }
+  if(e.key==='Delete'||e.key==='Backspace'){ e.preventDefault(); deleteSelection(); return true; }
+  if((e.key==='F2'||e.key==='Enter') && STATE.selectedId){ e.preventDefault(); inlineRename(STATE.selectedId); return true; }
   const arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
   if(arrows[e.key]){
     const ids=new Set(ED.sel); if(STATE.selectedId) ids.add(STATE.selectedId);
@@ -3265,8 +3720,10 @@ function wire(){
   });
   // editor
   $('#editBtn').addEventListener('click',()=>setEditMode(!ED.on));
+  buildPalette();
   $('#undoBtn').addEventListener('click',undo);
   $('#redoBtn').addEventListener('click',redo);
+  $('#rerouteBtn').addEventListener('click',()=>{ if(STATE.selectedEdge) rerouteEdge(STATE.selectedEdge); });
   window.addEventListener('beforeunload',e=>{ if(ED.dirty){ e.preventDefault(); e.returnValue=''; } });
   // canvas deselect + pan/zoom
   const svg=$('#canvas');
@@ -3274,6 +3731,7 @@ function wire(){
   svg.addEventListener('pointermove',edPointerMove,true);
   svg.addEventListener('pointerup',edPointerUp,true);
   svg.addEventListener('pointercancel',edPointerUp,true);
+  svg.addEventListener('dblclick',edDblClick,true);
   // swallow the synthetic click that follows a pan-drag so it doesn't change selection
   svg.addEventListener('click',e=>{
     if(STATE._panMoved){ e.stopPropagation(); STATE._panMoved=false; return; }
