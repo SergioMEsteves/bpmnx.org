@@ -10,8 +10,24 @@ Tracked in the [v1.3 milestone](https://github.com/SergioMEsteves/bpmnx.org/mile
   (auto-selecting an enhanced step used to redraw the diagram and reset it).
   Parallel joins wait for the last branch to arrive before the merged token
   leaves. `prefers-reduced-motion` keeps the instant move. (#6)
-- **Tests:** Playwright E2E for the token animation (`tests/e2e/`), run in CI;
-  `tests/fixtures/bench/parallel-join.bpmn`.
+- **Bench, editor:** ✎ Edit (or `E`) switches the canvas to editing. The first
+  edit writes the drawn layout into BPMNDI so every shape has a fixed place;
+  from then on the file is drawn exactly as stored. (#7, #8)
+  - drag elements (snap to a 10px grid, Alt for free placement), Shift-click or
+    Shift-drag to select several, arrow keys nudge (Shift ×5);
+  - boundary events ride with their host, or slide along its border when
+    dragged alone; sub-process children move with their container;
+  - dropping an element in another lane updates `flowNodeRef`, so the Policy
+    tab shows the new inheritance immediately;
+  - corner handles resize tasks and sub-processes; lane and pool edges resize
+    lanes and pools and push what is below;
+  - arrows re-route when their ends move; arrows routed by hand keep their
+    shape and only their ends move;
+  - undo/redo (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Y), unsaved-changes marker and
+    a warning before leaving or opening another file.
+- **Bench, fixes:** the speed selector had no effect (every speed ran at 0.5×).
+- **Tests:** Playwright E2E for the token animation and the editor
+  (`tests/e2e/`), run in CI; `tests/fixtures/bench/parallel-join.bpmn`.
 
 ## 1.1 — 2026-11
 

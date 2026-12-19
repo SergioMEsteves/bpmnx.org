@@ -32,7 +32,7 @@
 
   /* ---- top transport bar ---- */
   header{
-    display:flex;align-items:center;gap:14px;padding:10px 16px;
+    display:flex;align-items:center;gap:10px;padding:10px 16px;overflow-x:auto;
     background:linear-gradient(180deg,#171C26,#13171F);
     border-bottom:1px solid var(--line);flex:0 0 auto;z-index:5;
   }
@@ -40,6 +40,8 @@
   .brand .name{font-family:var(--font-mono);font-weight:600;letter-spacing:.04em;font-size:15px}
   .brand .name b{color:var(--accent);font-weight:600}
   .brand .sub{font-size:10.5px;color:var(--faint);letter-spacing:.02em}
+  header button, header .btn{white-space:nowrap}
+  header select, header .seg, header .btn, header .pill{flex-shrink:0}
   .spacer{flex:1}
   .seg{display:flex;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:var(--raised)}
   .seg button{background:transparent;border:0;color:var(--muted);padding:7px 11px;font-size:12.5px;
@@ -120,6 +122,28 @@
   .tool.neutral{background:var(--raised);color:var(--ink);border:1px solid var(--line2)}
   .insp-head .chip+.chip{margin-left:6px}
   /* canvas controls + collapsible side panel */
+  .editbar{position:absolute;left:14px;top:14px;z-index:4;display:none;align-items:center;gap:8px;
+    background:rgba(22,26,34,.96);border:1px solid var(--line2);border-radius:10px;padding:5px 8px;font-size:12px}
+  body.editing .editbar{display:flex}
+  .editbar button{background:var(--raised2);border:1px solid var(--line2);color:var(--ink);border-radius:7px;padding:5px 10px;font-size:12px}
+  .editbar button:disabled{opacity:.4;cursor:default}
+  .editbar .tag{font-family:var(--font-mono);font-size:10.5px;color:var(--faint)}
+  .editbar .tag.dirty{color:var(--warn)}
+  .editbar .hint{color:var(--faint);font-size:11px}
+  #editBtn.on{background:var(--escal);color:var(--bg);font-weight:600}
+  body.editing #tokenLayer{pointer-events:none}
+  body.editing .node{cursor:move !important}
+  .ed-sel{fill:none;stroke:#B197FC;stroke-width:1.4;stroke-dasharray:4 3;pointer-events:none}
+  .ed-h{fill:#161A22;stroke:#B197FC;stroke-width:1.5}
+  .ed-h[data-corner=nw],.ed-h[data-corner=se]{cursor:nwse-resize}
+  .ed-h[data-corner=ne],.ed-h[data-corner=sw]{cursor:nesw-resize}
+  .ed-band{fill:transparent;cursor:ns-resize}
+  .ed-band:hover{fill:rgba(177,151,252,.25)}
+  .ed-wide{fill:transparent;cursor:ew-resize}
+  .ed-wide:hover{fill:rgba(177,151,252,.25)}
+  .ed-ghost{fill:rgba(177,151,252,.08);stroke:#B197FC;stroke-width:1.2;stroke-dasharray:5 4;pointer-events:none}
+  .ed-guide{stroke:#B197FC;stroke-width:1.2;stroke-dasharray:6 4;pointer-events:none}
+  .ed-marquee{fill:rgba(177,151,252,.07);stroke:#B197FC;stroke-width:1;stroke-dasharray:3 3;pointer-events:none}
   .zoombar{position:absolute;right:14px;bottom:14px;display:flex;gap:1px;background:var(--line);border:1px solid var(--line2);border-radius:8px;overflow:hidden;z-index:3}
   .zoombar button{background:rgba(28,34,48,.96);color:var(--ink);border:0;min-width:32px;height:30px;padding:0 9px;font:500 13px var(--font-mono);cursor:pointer}
   .zoombar button:hover{background:var(--raised2)}
@@ -249,6 +273,7 @@
     <option value="280">2×</option>
     <option value="120">4×</option>
   </select>
+  <div class="seg"><button id="editBtn" title="Edit the diagram (E)">✎ Edit</button></div>
   <div class="seg"><button id="manualBtn" class="on" title="Pick gateway branches and boundary-event paths by hand">⛢ Manual branch</button></div>
   <select id="toolsSel" title="Reports and exports">
     <option value="">Tools ▾</option>
@@ -264,6 +289,11 @@
 <main>
   <div class="canvas-wrap" id="canvasWrap">
     <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div class="editbar" id="editBar">
+      <button id="undoBtn" disabled>↶ Undo</button><button id="redoBtn" disabled>↷ Redo</button>
+      <span class="tag" id="dirtyTag">saved</span>
+      <span class="hint">drag to move · corners resize · lane and pool edges resize · Shift+drag selects · Alt: no snap</span>
+    </div>
     <div class="legend" id="legend">
       <h4 title="Click to collapse">Reading the canvas ▾</h4>
       <div class="row"><span class="sw" style="background:var(--nondet)"></span>AI (nondeterministic)</div>
@@ -829,7 +859,7 @@ const REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion:
 
 const STATE = {
   model:null, diag:null, validation:[], log:[],
-  tokens:[], tokenSeq:0, running:false, timer:null, speed:1,
+  tokens:[], tokenSeq:0, running:false, timer:null, speed:550,
   manualBranch:true, pending:null, selectedId:null, selectedEdge:null,
   view:{k:1, tx:0, ty:0}, contentBox:{x:0,y:0,w:1000,h:600},
   tokGhosts:[], tokRaf:0,
@@ -926,7 +956,9 @@ function computeLayout(model){
     let p=n; while(p.parentId && model.nodesById.has(p.parentId)) p=model.nodesById.get(p.parentId);
     if(p!==n || [...model.nodesById.values()].some(c=>c.parentId===n.id)){ if(boxes.has(n.id)){ contained.set(n.id,boxes.get(n.id)); boxes.delete(n.id); } }
   }
-  const movedBoxes = resolveOverlaps(boxes, degree);
+  // a file the Bench wrote (or the editor is changing) is drawn exactly as stored: the
+  // person placed those shapes, so overlaps are theirs to keep
+  const movedBoxes = isBenchLayout(model.defs) ? new Set() : resolveOverlaps(boxes, degree);
   // containers first so their children paint on top of them
   const rest=[...boxes.entries()]; boxes.clear();
   const isCont=id=>[...model.nodesById.values()].some(c=>c.parentId===id);
@@ -1435,6 +1467,7 @@ function renderDiagram(){
     takenLabels.push({x:pl.pos.x-pl.lw/2, y:pl.pos.y-pl.lh/2, w:pl.lw, h:pl.lh});
     drawEdgeLabel(labLayer, pl.lines, pl.pos.x, pl.pos.y, e.branch, e.id===STATE.selectedEdge);
   }
+  if(ED.on) drawEditOverlay(root);
   // token layer on top
   root.appendChild(svgNode('g',{id:'tokenLayer'}));
   renderTokens();
@@ -2007,7 +2040,7 @@ function chooseBranch(o){
 }
 
 /* ---- run loop ---- */
-function speedMs(){return {1:900,2:520,3:260}[STATE.speed]||900;}
+function speedMs(){ const v=STATE.speed; return v>10 ? v : ({1:900,2:520,3:260}[v]||550); }
 function toggleRun(){ STATE.running?pauseRun():startRun(); }
 function startRun(){
   if(!STATE.tokens.length) resetSim(true);
@@ -2570,9 +2603,12 @@ function renderLayoutPanel(){
 }
 
 /* ---------- DI export (add_bpmndi.py) and migration ---------- */
-function exportWithDI(){
+/* the current document with BPMNDI for exactly what the Bench draws. Arrows the
+   person routed by hand keep their bench:manual mark. */
+function docWithDI(){
   const m=STATE.model, d=STATE.diag;
   const doc=new DOMParser().parseFromString(STATE.srcText,'application/xml'), defs=doc.documentElement;
+  const manual=new Set([...defs.getElementsByTagNameNS(DI,'BPMNEdge')].filter(isManualEdge).map(x=>x.getAttribute('bpmnElement')));
   [...defs.getElementsByTagNameNS(DI,'BPMNDiagram')].forEach(x=>x.remove());
   const E=(ns,q,attrs)=>{const e=doc.createElementNS(ns,q); for(const k in attrs||{}) e.setAttribute(k,attrs[k]); return e;};
   const r=v=>String(Math.round(v));
@@ -2584,10 +2620,14 @@ function exportWithDI(){
   d.pools.forEach(p=>shape(p.id,p,true)); d.lanes.forEach(l=>shape(l.id,l,true));
   for(const [id,b] of d.boxes) shape(id,b,false);
   d.edges.concat(d.mfEdges).forEach(e=>{const x=E(DI,'bpmndi:BPMNEdge',{id:e.id+'_di',bpmnElement:e.id});
+    if(manual.has(e.id)) markManualEdge(x,true);
     e.pts.forEach(p=>x.appendChild(E(DIW,'di:waypoint',{x:r(p.x),y:r(p.y)}))); plane.appendChild(x);});
   defs.appendChild(dia);
-  let out=new XMLSerializer().serializeToString(doc);
-  if(!/^<\?xml/.test(out)) out='<?xml version="1.0" encoding="UTF-8"?>\n'+out;
+  defs.setAttribute('exporter','BPMNx Bench'); defs.setAttribute('exporterVersion',BENCH_VERSION);
+  return doc;
+}
+function exportWithDI(){
+  const d=STATE.diag, out=xmlOf(docWithDI());
   download(baseName()+'.layout.bpmn',out,'application/xml');
   logMsg('sys','sys',`exported ${baseName()}.layout.bpmn with ${d.boxes.size} shapes and ${d.edges.length+d.mfEdges.length} edges`); renderLog();
 }
@@ -2740,7 +2780,412 @@ function runTool(t){
 /* ===================================================================
    LOAD + WIRING
    =================================================================== */
+/* ===================================================================
+   EDITOR (v1.3). Outside the engine region on purpose: the engine stays a
+   pure, parity-tested reader. The XML document is the source of truth. Every
+   edit is a function that changes a fresh copy of the BPMN DOM (semantics and
+   BPMNDI); the result is re-parsed, re-laid-out and re-validated, so the
+   Validate, Policy and Layout tabs follow every change. Undo/redo keeps whole
+   document snapshots.
+   =================================================================== */
+const BENCH_NS='http://bpmnx.org/schema/bench';   // editor bookkeeping on DI only (hand-routed arrows)
+const BENCH_VERSION='1.3';
+const ED={on:false, undo:[], redo:[], dirty:false, drag:null, sel:new Set(), GRID:10, MAXUNDO:200};
+
+function xmlOf(doc){ let out=new XMLSerializer().serializeToString(doc); if(!/^<\?xml/.test(out)) out='<?xml version="1.0" encoding="UTF-8"?>\n'+out; return out; }
+function parseXml(t){ return new DOMParser().parseFromString(t,'application/xml'); }
+function isBenchLayout(defs){ return !!defs && defs.getAttribute('exporter')==='BPMNx Bench'; }
+function isManualEdge(e){ return e.getAttributeNS(BENCH_NS,'route')==='manual'; }
+function markManualEdge(e,on){
+  if(on){ if(!e.ownerDocument.documentElement.getAttribute('xmlns:bench'))
+      e.ownerDocument.documentElement.setAttributeNS('http://www.w3.org/2000/xmlns/','xmlns:bench',BENCH_NS);
+    e.setAttributeNS(BENCH_NS,'bench:route','manual'); }
+  else e.removeAttributeNS(BENCH_NS,'route');
+}
+
+/* ---- DI access on an edit copy ---- */
+function diIndex(doc){
+  const shapes=new Map(), edges=new Map();
+  for(const s of doc.getElementsByTagNameNS(DI,'BPMNShape')) shapes.set(s.getAttribute('bpmnElement'),s);
+  for(const e of doc.getElementsByTagNameNS(DI,'BPMNEdge')) edges.set(e.getAttribute('bpmnElement'),e);
+  return {shapes,edges};
+}
+function getB(sh){ const b=kid(sh,DC,'Bounds'); return {x:+b.getAttribute('x'),y:+b.getAttribute('y'),w:+b.getAttribute('width'),h:+b.getAttribute('height')}; }
+function setB(sh,{x,y,w,h}){ const b=kid(sh,DC,'Bounds'), r=v=>String(Math.round(v));
+  b.setAttribute('x',r(x)); b.setAttribute('y',r(y)); if(w!=null) b.setAttribute('width',r(w)); if(h!=null) b.setAttribute('height',r(h)); }
+function getWps(ed){ return kids(ed,DIW,'waypoint').map(w=>({x:+w.getAttribute('x'),y:+w.getAttribute('y')})); }
+function setWps(ed,pts){
+  kids(ed,DIW,'waypoint').forEach(w=>w.remove());
+  const pre=ed.lookupPrefix(DIW)||'di', lab=kid(ed,DI,'BPMNLabel');
+  for(const p of pts){ const w=ed.ownerDocument.createElementNS(DIW,pre+':waypoint');
+    w.setAttribute('x',String(Math.round(p.x))); w.setAttribute('y',String(Math.round(p.y))); ed.insertBefore(w,lab); }
+}
+function bpmnEl(doc,id){ for(const e of doc.getElementsByTagNameNS(BPMN,'*')) if(e.getAttribute('id')===id) return e; return null; }
+/* every arrow in the model: sequence flows and message flows, with their ends */
+function allFlows(){ const m=STATE.model; return [...m.flowsById.values(), ...m.messageFlows]; }
+
+/* ---- commit / undo ---- */
+function setDirty(on){
+  ED.dirty=on;
+  document.title=(on?'● ':'')+'BPMNx Bench — '+(STATE.srcName||'model');
+  updateEditBar();
+}
+function applyText(text){
+  const m=parseModel(text);
+  if(!m.ok){ logMsg('err','✕','edit produced an unreadable document: '+(m.parseError||'')); renderLog(); return false; }
+  STATE.model=m; STATE.srcText=text;
+  STATE.diag=computeLayout(m); STATE.validation=validate(m);
+  if(STATE.selectedId && !m.nodesById.has(STATE.selectedId)) STATE.selectedId=null;
+  if(STATE.selectedEdge && !m.flowsById.has(STATE.selectedEdge) && !m.messageFlows.some(f=>f.id===STATE.selectedEdge)) STATE.selectedEdge=null;
+  ED.sel=new Set([...ED.sel].filter(id=>m.nodesById.has(id)));
+  // shapes may have moved under the tokens: drop tokens on deleted elements, redraw the rest in place
+  STATE.tokens=STATE.tokens.filter(t=>m.nodesById.has(t.at)); STATE.tokens.forEach(t=>{delete t.via; delete t.from;});
+  STATE.tokAnim.clear(); STATE.tokGhosts=[];
+  renderDiagram(); renderValidation(); renderPolicyPanel(); renderLayoutPanel(); renderInspector();
+  return true;
+}
+/* run mutate(doc, di) on a copy of the document; keep the result if it changed */
+function commit(label, mutate){
+  if(!STATE.model) return false;
+  const doc=parseXml(STATE.srcText);
+  if(mutate(doc, diIndex(doc))===false) return false;
+  const text=xmlOf(doc); if(text===STATE.srcText) return false;
+  const before=STATE.srcText;
+  if(!applyText(text)) return false;
+  ED.undo.push({text:before,label}); if(ED.undo.length>ED.MAXUNDO) ED.undo.shift(); ED.redo=[];
+  setDirty(true); logMsg('sys','✎',label); renderLog();
+  return true;
+}
+function undo(){ const u=ED.undo.pop(); if(!u) return; ED.redo.push({text:STATE.srcText,label:u.label});
+  applyText(u.text); setDirty(true); logMsg('sys','↶','undo: '+u.label); renderLog(); }
+function redo(){ const r=ED.redo.pop(); if(!r) return; ED.undo.push({text:STATE.srcText,label:r.label});
+  applyText(r.text); setDirty(true); logMsg('sys','↷','redo: '+r.label); renderLog(); }
+function resetEditor(){ ED.undo=[]; ED.redo=[]; ED.sel=new Set(); ED.drag=null; setDirty(false); }
+
+/* ---- edit mode ---- */
+function setEditMode(on){
+  if(!STATE.model){ on=false; }
+  ED.on=on; if(on){ pauseRun(); STATE.pending=null; clearBranchPicker(); }
+  document.body.classList.toggle('editing',on);
+  const b=$('#editBtn'); if(b){ b.classList.toggle('on',on); b.textContent=on?'✎ Editing':'✎ Edit'; }
+  if(on && !isBenchLayout(STATE.model.defs)){
+    // freeze the layout: write what the Bench draws into BPMNDI so every position is explicit
+    const before=STATE.srcText;
+    if(applyText(xmlOf(docWithDI()))){ ED.undo.push({text:before,label:'freeze layout'}); ED.redo=[];
+      logMsg('sys','✎','edit mode: layout written to BPMNDI so every shape has a fixed position'); renderLog(); }
+  } else renderDiagram();
+  if(!on){ ED.sel=new Set(); }
+  updateEditBar();
+}
+function updateEditBar(){
+  const u=$('#undoBtn'), r=$('#redoBtn'), s=$('#dirtyTag');
+  if(u){ u.disabled=!ED.undo.length; u.title=ED.undo.length?'Undo '+ED.undo[ED.undo.length-1].label+' (Ctrl+Z)':'Nothing to undo'; }
+  if(r){ r.disabled=!ED.redo.length; r.title=ED.redo.length?'Redo '+ED.redo[ED.redo.length-1].label+' (Ctrl+Shift+Z)':'Nothing to redo'; }
+  if(s) s.textContent=ED.dirty?'unsaved changes':'saved';
+  if(s) s.classList.toggle('dirty',ED.dirty);
+}
+
+/* ---- geometry helpers ---- */
+function diagPoint(cx,cy){ const p=svgPoint(cx,cy), v=STATE.view; return {x:(p.x-v.tx)/v.k, y:(p.y-v.ty)/v.k}; }
+const snap=(v,g)=>Math.round(v/g)*g;
+function resizable(n){ const k=nodeKind(n); return k==='task'||k==='subprocess'||k==='expanded'||TASK_TYPES.has(n.local)||SUBPROC_TYPES.has(n.local); }
+/* ids plus everything that rides along: sub-process children and attached boundary events */
+function withRiders(ids){
+  const m=STATE.model, out=new Set();
+  const add=id=>{ if(out.has(id)) return; out.add(id);
+    for(const n of m.nodesById.values()) if(n.parentId===id || (n.local==='boundaryEvent'&&n.attachedToRef===id)) add(n.id); };
+  ids.forEach(add); return out;
+}
+function segHitsBox(a,b,r){
+  const x0=Math.min(a.x,b.x), x1=Math.max(a.x,b.x), y0=Math.min(a.y,b.y), y1=Math.max(a.y,b.y);
+  return x1>r.x && x0<r.x+r.w && y1>r.y && y0<r.y+r.h;     // orthogonal segments: bbox test is exact
+}
+/* move the end of a hand-routed arrow onto box, keeping the route orthogonal */
+function refitEnd(pts, atStart, box, dx, dy){
+  if(pts.length<2) return pts;
+  pts=pts.map(p=>({x:p.x,y:p.y}));
+  if(pts.length===2){ // a straight arrow becomes a Z so it can bend
+    const a=pts[0], b=pts[1];
+    if(Math.abs(a.y-b.y)<0.5){ const mx=(a.x+b.x)/2; pts=[a,{x:mx,y:a.y},{x:mx,y:b.y},b]; }
+    else { const my=(a.y+b.y)/2; pts=[a,{x:a.x,y:my},{x:b.x,y:my},b]; }
+  }
+  const i=atStart?0:pts.length-1, j=atStart?1:pts.length-2;
+  const vertical=Math.abs(pts[i].x-pts[j].x)<0.5;
+  pts[i].x+=dx; pts[i].y+=dy;
+  const cl=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+  if(vertical){
+    pts[i].x=cl(pts[i].x, box.x+4, box.x+box.w-4); pts[j].x=pts[i].x;
+    pts[i].y = pts[j].y < box.y+box.h/2 ? box.y : box.y+box.h;
+  } else {
+    pts[i].y=cl(pts[i].y, box.y+4, box.y+box.h-4); pts[j].y=pts[i].y;
+    pts[i].x = pts[j].x < box.x+box.w/2 ? box.x : box.x+box.w;
+  }
+  return pts;
+}
+/* after shapes changed: translate arrows whose both ends moved, refit hand-routed
+   arrows with one end moved, and let the router redraw the other affected ones */
+function fixEdges(doc, di, moved, dx, dy, newBoxes){
+  const m=STATE.model;
+  for(const f of allFlows()){
+    const ed=di.edges.get(f.id); if(!ed) continue;
+    const sIn=moved.has(f.sourceRef), tIn=moved.has(f.targetRef);
+    if(sIn&&tIn && dx!=null){ setWps(ed,getWps(ed).map(p=>({x:p.x+dx,y:p.y+dy}))); continue; }
+    if(sIn||tIn){
+      if(isManualEdge(ed)){
+        let pts=getWps(ed);
+        if(sIn) pts=refitEnd(pts,true,newBoxes.get(f.sourceRef),dx||0,dy||0);
+        if(tIn) pts=refitEnd(pts,false,newBoxes.get(f.targetRef),dx||0,dy||0);
+        setWps(ed,pts);
+      } else ed.remove();
+      continue;
+    }
+    // an automatic arrow that now runs under a moved shape is redrawn too
+    if(!isManualEdge(ed)){
+      const pts=getWps(ed), hit=[...newBoxes].some(([id,b])=>id!==f.sourceRef&&id!==f.targetRef&&
+        pts.some((p,k)=>k&&segHitsBox(pts[k-1],p,{x:b.x+2,y:b.y+2,w:b.w-4,h:b.h-4})));
+      if(hit) ed.remove();
+    }
+  }
+}
+/* the lane a point falls in (innermost), limited to one process */
+function laneAt(pt, processId){
+  let best=null;
+  for(const l of STATE.diag.lanes){
+    const lane=STATE.model.lanesById.get(l.id); if(!lane||lane.processId!==processId) continue;
+    if(pt.x>=l.x&&pt.x<=l.x+l.w&&pt.y>=l.y&&pt.y<=l.y+l.h && (!best||l.w*l.h<best.w*best.h)) best=l;
+  }
+  return best && STATE.model.lanesById.get(best.id);
+}
+function setLane(doc, nodeId, lane){
+  const m=STATE.model, laneEls=[...doc.getElementsByTagNameNS(BPMN,'lane')].filter(l=>m.lanesById.get(l.getAttribute('id'))?.processId===lane.processId);
+  const refs=laneEls.flatMap(l=>kids(l,BPMN,'flowNodeRef').filter(r=>txt(r)===nodeId));
+  const listedInOuter=refs.length>1;
+  refs.forEach(r=>r.remove());
+  const want=listedInOuter?[...lane.ancestors,lane.id]:[lane.id];
+  for(const lid of want){
+    const le=laneEls.find(l=>l.getAttribute('id')===lid); if(!le) continue;
+    const pre=le.prefix?le.prefix+':':'';
+    const r=doc.createElementNS(BPMN,pre+'flowNodeRef'); r.textContent=nodeId;
+    const after=kids(le,BPMN,'flowNodeRef'), anchor=after.length?after[after.length-1].nextSibling:(kid(le,BPMN,'childLaneSet')||null);
+    le.insertBefore(r, anchor);
+  }
+}
+
+/* ---- edits ---- */
+function moveNodes(ids, dx, dy){
+  if(!dx&&!dy) return false;
+  const m=STATE.model, moved=withRiders(ids);
+  const n0=[...ids].map(id=>m.nodesById.get(id)).filter(Boolean);
+  const what = n0.length===1 ? 'move '+label0(n0[0]) : `move ${n0.length} elements`;
+  return commit(what,(doc,di)=>{
+    const newBoxes=new Map();
+    for(const id of moved){
+      const sh=di.shapes.get(id); if(!sh) continue;
+      const b=getB(sh); let nb={x:b.x+dx,y:b.y+dy,w:b.w,h:b.h};
+      const n=m.nodesById.get(id);
+      // a boundary event dragged without its host slides along the host's border
+      if(n.local==='boundaryEvent' && n.attachedToRef && !moved.has(n.attachedToRef)){
+        const hb=STATE.diag.boxes.get(n.attachedToRef);
+        if(hb){ const c={x:nb.x+nb.w/2,y:nb.y+nb.h/2}, cl=(v,a,z)=>Math.max(a,Math.min(z,v));
+          const px=cl(c.x,hb.x,hb.x+hb.w), py=cl(c.y,hb.y,hb.y+hb.h);
+          const d=[[Math.abs(py-hb.y),px,hb.y],[Math.abs(py-hb.y-hb.h),px,hb.y+hb.h],[Math.abs(px-hb.x),hb.x,py],[Math.abs(px-hb.x-hb.w),hb.x+hb.w,py]].sort((a,b)=>a[0]-b[0])[0];
+          nb={x:d[1]-nb.w/2,y:d[2]-nb.h/2,w:nb.w,h:nb.h}; }
+      }
+      setB(sh,nb); newBoxes.set(id,nb);
+    }
+    const bnd=[...moved].some(id=>{const n=m.nodesById.get(id); return n.local==='boundaryEvent'&&!moved.has(n.attachedToRef);});
+    fixEdges(doc,di,moved,bnd?null:dx,bnd?null:dy,newBoxes);
+    // lane membership follows the drop position (top-level elements; riders follow their host)
+    for(const id of ids){
+      const n=m.nodesById.get(id); if(!n||n.parentId||n.local==='boundaryEvent') continue;
+      const b=newBoxes.get(id); if(!b) continue;
+      const lane=laneAt({x:b.x+b.w/2,y:b.y+b.h/2}, n.processId);
+      if(lane && lane.id!==n.laneId){
+        setLane(doc,id,lane);
+        for(const r of moved){ const rn=m.nodesById.get(r); if(rn.local==='boundaryEvent'&&rn.attachedToRef===id&&rn.laneId) setLane(doc,r,lane); }
+        logMsg('sys','✎',`${label0(n)} now in lane ${lane.name||lane.id}`);
+      }
+    }
+  });
+}
+function label0(n){ return n.name||n.id; }
+function resizeNode(id, nb){
+  const m=STATE.model, n=m.nodesById.get(id), ob=STATE.diag.boxes.get(id);
+  if(!n||!ob) return false;
+  return commit('resize '+label0(n),(doc,di)=>{
+    const sh=di.shapes.get(id); if(!sh) return false;
+    setB(sh,nb);
+    const newBoxes=new Map([[id,nb]]), moved=new Set([id]);
+    // attached boundary events keep their relative place on the border
+    for(const b of m.nodesById.values()) if(b.local==='boundaryEvent'&&b.attachedToRef===id){
+      const bs=di.shapes.get(b.id); if(!bs) continue; const bb=getB(bs);
+      const fx=(bb.x+bb.w/2-ob.x)/ob.w, fy=(bb.y+bb.h/2-ob.y)/ob.h;
+      const nbb={x:nb.x+fx*nb.w-bb.w/2, y:nb.y+fy*nb.h-bb.h/2, w:bb.w, h:bb.h};
+      setB(bs,nbb); newBoxes.set(b.id,nbb); moved.add(b.id);
+    }
+    fixEdges(doc,di,moved,null,null,newBoxes);
+  });
+}
+/* the space tool: open (dh>0) or close (dh<0) a horizontal band at y0. Everything
+   below moves down, lanes and pools that span y0 grow. Used by lane and pool edges. */
+function spaceAt(y0, dh, what){
+  if(!dh) return false;
+  return commit(`resize ${what}`,(doc,di)=>{
+    const shift=new Set();
+    for(const [id,sh] of di.shapes){
+      const b=getB(sh), isLane=STATE.model.lanesById.has(id)||STATE.model.participantsById.has(id);
+      if(b.y>=y0-0.5){ setB(sh,{x:b.x,y:b.y+dh}); shift.add(id); }
+      else if(isLane && b.y+b.h>y0-0.5) setB(sh,{x:b.x,y:b.y,w:b.w,h:b.h+dh});
+    }
+    for(const ed of di.edges.values()) setWps(ed,getWps(ed).map(p=>({x:p.x,y:p.y>=y0-0.5?p.y+dh:p.y})));
+  });
+}
+function widenPool(poolId, dw){
+  const p=STATE.diag.pools.find(p=>p.id===poolId); if(!p||!dw) return false;
+  const right=p.x+p.w;
+  return commit(`resize pool ${p.name||p.id}`,(doc,di)=>{
+    for(const [id,sh] of di.shapes){
+      if(!STATE.model.lanesById.has(id)&&id!==poolId) continue;
+      const b=getB(sh); if(Math.abs(b.x+b.w-right)<1 && b.y>=p.y-1 && b.y<p.y+p.h) setB(sh,{x:b.x,y:b.y,w:b.w+dw,h:b.h});
+    }
+  });
+}
+/* how far a band edge may close before it would cut into shapes above it */
+function minBandEdge(y0, x0, x1){
+  let lim=-Infinity;
+  for(const [id,b] of STATE.diag.boxes) if(b.y<y0 && b.x+b.w>x0 && b.x<x1) lim=Math.max(lim,b.y+b.h+12);
+  for(const l of STATE.diag.lanes) if(l.y<y0-1 && l.x>=x0-1 && l.x<x1) lim=Math.max(lim,l.y+40);
+  return lim;
+}
+
+/* ---- drawing the edit affordances ---- */
+function drawEditOverlay(root){
+  const d=STATE.diag, ov=svgNode('g',{id:'editOverlay'});
+  // lane bottoms and pool edges: drag to resize (space tool)
+  const seen=new Set();
+  for(const s of [...d.lanes.map(l=>({...l,kind:'lane'})), ...d.pools.map(p=>({...p,kind:'pool'}))]){
+    const y=Math.round(s.y+s.h), key=Math.round(s.x)+':'+y;
+    if(!seen.has(key)){ seen.add(key);
+      ov.appendChild(svgNode('rect',{class:'ed-band','data-band':y,'data-x0':s.x,'data-x1':s.x+s.w,'data-what':(s.kind==='lane'?'lane ':'pool ')+(s.name||s.id),
+        x:s.x, y:y-4, width:s.w, height:8})); }
+    if(s.kind==='pool') ov.appendChild(svgNode('rect',{class:'ed-wide','data-pool':s.id,x:s.x+s.w-4,y:s.y,width:8,height:s.h}));
+  }
+  const sel=new Set(ED.sel); if(STATE.selectedId) sel.add(STATE.selectedId);
+  for(const id of sel){
+    const b=d.boxes.get(id), n=STATE.model.nodesById.get(id); if(!b||!n) continue;
+    ov.appendChild(svgNode('rect',{class:'ed-sel',x:b.x-5,y:b.y-5,width:b.w+10,height:b.h+10,rx:4}));
+    if(sel.size===1 && resizable(n)) for(const [c,x,y] of [['nw',b.x,b.y],['ne',b.x+b.w,b.y],['sw',b.x,b.y+b.h],['se',b.x+b.w,b.y+b.h]])
+      ov.appendChild(svgNode('rect',{class:'ed-h','data-corner':c,'data-for':id,x:x-5,y:y-5,width:10,height:10,rx:2}));
+  }
+  root.appendChild(ov);
+}
+
+/* ---- pointer handling in edit mode ---- */
+function edPointerDown(e){
+  if(!ED.on || !STATE.model || (e.button!==undefined && e.button!==0)) return;
+  const t=e.target, svg=$('#canvas'), p=diagPoint(e.clientX,e.clientY);
+  const start=(drag)=>{ ED.drag=Object.assign({p0:p, moved:false, pid:e.pointerId},drag);
+    try{svg.setPointerCapture(e.pointerId);}catch(_){} e.stopPropagation(); e.preventDefault(); };
+  if(t.classList.contains('ed-h')){ const id=t.getAttribute('data-for');
+    return start({type:'resize', id, corner:t.getAttribute('data-corner'), b0:{...STATE.diag.boxes.get(id)}}); }
+  if(t.classList.contains('ed-band')){ const y0=+t.getAttribute('data-band');
+    return start({type:'band', y0, what:t.getAttribute('data-what'), min:minBandEdge(y0,+t.getAttribute('data-x0'),+t.getAttribute('data-x1'))}); }
+  if(t.classList.contains('ed-wide')){ const id=t.getAttribute('data-pool'), pb=STATE.diag.pools.find(x=>x.id===id);
+    let lim=pb.x+120; for(const b of STATE.diag.boxes.values()) if(b.y>=pb.y&&b.y<pb.y+pb.h&&b.x>=pb.x) lim=Math.max(lim,b.x+b.w+16);
+    return start({type:'wide', id, right:pb.x+pb.w, min:lim}); }
+  const ng=t.closest&&t.closest('.node');
+  if(ng){
+    const id=ng.getAttribute('data-id');
+    if(e.shiftKey){ ED.sel.has(id)?ED.sel.delete(id):ED.sel.add(id); }
+    else if(!ED.sel.has(id)){ ED.sel=new Set([id]); }
+    const ids=new Set(ED.sel); if(!ids.size) ids.add(id);
+    return start({type:'move', id, ids, shift:e.shiftKey});
+  }
+  if(e.shiftKey && (t===svg||t.id==='viewRoot'||!t.closest('.edge'))) return start({type:'marquee'});
+}
+function edPointerMove(e){
+  const g=ED.drag; if(!g) return;
+  const p=diagPoint(e.clientX,e.clientY);
+  let dx=p.x-g.p0.x, dy=p.y-g.p0.y;
+  if(!g.moved && Math.hypot(dx,dy)*STATE.view.k<3) return;
+  g.moved=true; STATE._panMoved=true;
+  const free=e.altKey, G=ED.GRID, root=$('#viewRoot');
+  let prev=$('#edPreview'); if(!prev){ prev=svgNode('g',{id:'edPreview'}); root.appendChild(prev); }
+  prev.textContent='';
+  if(g.type==='move'){
+    // snap the centre of the grabbed element to the grid; everything else keeps its offset
+    const b=STATE.diag.boxes.get(g.id), cx=b.x+b.w/2, cy=b.y+b.h/2;
+    if(!free){ dx=snap(cx+dx,G)-cx; dy=snap(cy+dy,G)-cy; }
+    g.dx=dx; g.dy=dy;
+    const all=withRiders(g.ids);
+    for(const ng of document.querySelectorAll('#nodeLayer .node')) if(all.has(ng.getAttribute('data-id'))) ng.setAttribute('transform',`translate(${dx} ${dy})`);
+    for(const eg of document.querySelectorAll('#edgeLayer .edge, #edgeOverlay .edge')){
+      const f=allFlows().find(f=>f.id===eg.getAttribute('data-edge'));
+      if(f && (all.has(f.sourceRef)||all.has(f.targetRef))) eg.style.opacity='.25';
+    }
+    const ll=$('#labelLayer'); if(ll) ll.style.opacity='.35';
+    for(const id of all){ const bb=STATE.diag.boxes.get(id); if(bb) prev.appendChild(svgNode('rect',{class:'ed-ghost',x:bb.x+dx,y:bb.y+dy,width:bb.w,height:bb.h,rx:6})); }
+  } else if(g.type==='resize'){
+    const b=g.b0, MINW=60, MINH=40; let {x,y,w,h}=b;
+    if(g.corner.includes('e')) w=Math.max(MINW, free?b.w+dx:snap(b.x+b.w+dx,G)-b.x);
+    if(g.corner.includes('s')) h=Math.max(MINH, free?b.h+dy:snap(b.y+b.h+dy,G)-b.y);
+    if(g.corner.includes('w')){ const nx=Math.min(b.x+b.w-MINW, free?b.x+dx:snap(b.x+dx,G)); w=b.x+b.w-nx; x=nx; }
+    if(g.corner.includes('n')){ const ny=Math.min(b.y+b.h-MINH, free?b.y+dy:snap(b.y+dy,G)); h=b.y+b.h-ny; y=ny; }
+    g.nb={x,y,w,h};
+    prev.appendChild(svgNode('rect',{class:'ed-ghost',x,y,width:w,height:h,rx:6}));
+  } else if(g.type==='band'){
+    let y=Math.max(g.min, g.y0+dy); if(!free) y=Math.max(g.min,snap(y,G));
+    g.dh=y-g.y0;
+    const vb=STATE.diag.box; prev.appendChild(svgNode('line',{class:'ed-guide',x1:vb.x,x2:vb.x+vb.w,y1:y,y2:y}));
+  } else if(g.type==='wide'){
+    let x=Math.max(g.min, g.right+dx); if(!free) x=Math.max(g.min,snap(x,G));
+    g.dw=x-g.right;
+    const vb=STATE.diag.box; prev.appendChild(svgNode('line',{class:'ed-guide',x1:x,x2:x,y1:vb.y,y2:vb.y+vb.h}));
+  } else if(g.type==='marquee'){
+    g.r={x:Math.min(g.p0.x,p.x),y:Math.min(g.p0.y,p.y),w:Math.abs(dx),h:Math.abs(dy)};
+    prev.appendChild(svgNode('rect',{class:'ed-marquee',x:g.r.x,y:g.r.y,width:g.r.w,height:g.r.h}));
+  }
+}
+function edPointerUp(e){
+  const g=ED.drag; if(!g) return; ED.drag=null;
+  try{$('#canvas').releasePointerCapture(g.pid);}catch(_){}
+  const prev=$('#edPreview'); if(prev) prev.remove();
+  if(!g.moved){
+    STATE._panMoved=true;     // the click that follows is handled here
+    if(g.type==='move'){ if(g.shift){ STATE.selectedId=ED.sel.size?(ED.sel.has(g.id)?g.id:[...ED.sel][0]):null; renderDiagram(); renderInspector(); }
+      else { ED.sel=new Set([g.id]); select(g.id); } }
+    return;
+  }
+  let done=false;
+  if(g.type==='move'){ STATE.selectedId=g.id; STATE.selectedEdge=null; done=moveNodes([...g.ids], g.dx||0, g.dy||0); }
+  else if(g.type==='resize' && g.nb) done=resizeNode(g.id, g.nb);
+  else if(g.type==='band') done=spaceAt(g.y0, g.dh||0, g.what);
+  else if(g.type==='wide') done=widenPool(g.id, g.dw||0);
+  else if(g.type==='marquee' && g.r){
+    for(const [id,b] of STATE.diag.boxes) if(b.x>=g.r.x&&b.y>=g.r.y&&b.x+b.w<=g.r.x+g.r.w&&b.y+b.h<=g.r.y+g.r.h) ED.sel.add(id);
+    STATE.selectedId=[...ED.sel][0]||null;
+  }
+  if(!done){ renderDiagram(); renderInspector(); }
+}
+function edKey(e){
+  if(!ED.on) return false;
+  const mod=e.ctrlKey||e.metaKey;
+  if(mod && (e.key==='z'||e.key==='Z')){ e.preventDefault(); e.shiftKey?redo():undo(); return true; }
+  if(mod && (e.key==='y'||e.key==='Y')){ e.preventDefault(); redo(); return true; }
+  if(e.key==='Escape'){ ED.sel=new Set(); clearSelection(); return true; }
+  const arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+  if(arrows[e.key]){
+    const ids=new Set(ED.sel); if(STATE.selectedId) ids.add(STATE.selectedId);
+    if(!ids.size) return false;
+    e.preventDefault(); const k=(e.shiftKey?5:1)*ED.GRID;
+    moveNodes([...ids], arrows[e.key][0]*k, arrows[e.key][1]*k); return true;
+  }
+  return false;
+}
+
 function loadModel(xmlText, srcName){
+  if(ED.dirty && !confirm('Discard unsaved changes to '+(STATE.srcName||'this model')+'?')) return false;
+  if(ED.on) setEditMode(false);
   pauseRun();
   const m=parseModel(xmlText);
   if(!m.ok){
@@ -2753,6 +3198,7 @@ function loadModel(xmlText, srcName){
     return;
   }
   STATE.model=m; STATE.srcText=xmlText; STATE.srcName=srcName||'model';
+  resetEditor();
   STATE.diag=computeLayout(m);
   STATE.validation=validate(m);
   STATE.selectedId=null; STATE.log=[];
@@ -2817,11 +3263,22 @@ function wire(){
     b.textContent = min?'▴':'▾';
     b.title = min?'Expand panel':'Minimize panel';
   });
+  // editor
+  $('#editBtn').addEventListener('click',()=>setEditMode(!ED.on));
+  $('#undoBtn').addEventListener('click',undo);
+  $('#redoBtn').addEventListener('click',redo);
+  window.addEventListener('beforeunload',e=>{ if(ED.dirty){ e.preventDefault(); e.returnValue=''; } });
   // canvas deselect + pan/zoom
   const svg=$('#canvas');
+  svg.addEventListener('pointerdown',edPointerDown,true);   // capture: runs before panning
+  svg.addEventListener('pointermove',edPointerMove,true);
+  svg.addEventListener('pointerup',edPointerUp,true);
+  svg.addEventListener('pointercancel',edPointerUp,true);
   // swallow the synthetic click that follows a pan-drag so it doesn't change selection
   svg.addEventListener('click',e=>{
     if(STATE._panMoved){ e.stopPropagation(); STATE._panMoved=false; return; }
+    if(ED.on && (e.target===svg || e.target.id==='viewRoot' || e.target.closest('#editOverlay')===null && !e.target.closest('.node,.edge'))){
+      if(ED.sel.size||STATE.selectedId||STATE.selectedEdge){ ED.sel=new Set(); clearSelection(); } return; }
     // genuine click on empty canvas → clear an outlined arrow
     if(STATE.selectedEdge && (e.target===svg || (e.target.id==='viewRoot'))){
       STATE.selectedEdge=null; renderDiagram(); renderInspector();
@@ -2872,7 +3329,9 @@ function wire(){
 
   // keyboard
   document.addEventListener('keydown',e=>{
-    if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT') return;
+    if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT'||e.target.tagName==='TEXTAREA') return;
+    if(edKey(e)) return;
+    if(e.key==='e'&&!e.ctrlKey&&!e.metaKey){ setEditMode(!ED.on); return; }
     if(e.key==='s'){ if(STATE.running)pauseRun(); step(); }
     else if(e.key===' '){ e.preventDefault(); toggleRun(); }
     else if(e.key==='r'){ resetSim(false); }
