@@ -60,7 +60,7 @@ The Python tools stay for CI and batch use.
 
 ### Editing (Bench 1.3)
 
-Press **✎ Edit** (or `E`). The first edit writes the layout the Bench draws
+Press **✎ Edit** (or `E`); the **?** in the edit bar lists every gesture. The first edit writes the layout the Bench draws
 into BPMNDI, so every shape has a fixed place; from then on the file is drawn
 exactly as stored. Every change re-validates and re-resolves the policy, so
 the Conformance and Policy tabs follow along.
@@ -71,9 +71,10 @@ the Conformance and Policy tabs follow along.
 | Select several | Shift-click, or Shift-drag a box on empty canvas |
 | Resize | corner handles on tasks and sub-processes; drag a lane's or pool's bottom edge, or a pool's right edge |
 | Change lane | drop the element in the other lane (updates `flowNodeRef`, so lane guardrails follow) |
-| Add | pick a shape in the palette, click the canvas |
-| Connect | drag the ● beside a selected element onto another element (sequence flow, or message flow across pools), or into empty space to append a task |
-| Reshape an arrow | select it, drag a segment; drag an end onto another element to reconnect; double-click a segment to remove a bend; *Re-route* hands it back to the router |
+| Add | pick a shape in the palette, click the canvas (⊞ sub-process, ▤ pool; the first pool also wraps the existing process in one) |
+| Connect | drag the ● beside a selected element onto another element (sequence flow, or message flow across pools), onto an arrow to merge into it, or into empty space to append a task |
+| Reshape an arrow | select it, drag a segment; drag an end along its element to move the entry or exit point, onto another element to reconnect, or onto another arrow to merge (end) or split (start) there without a gateway; double-click a segment to remove a bend; *Re-route* hands it back to the router |
+| Lanes and pools | click a lane or pool band: the inspector splits a pool into lanes, adds lanes, deletes (a lane only when empty) and edits its guardrails |
 | Rename | double-click, F2 or Enter; or the inspector's *edit* block |
 | Change type / trigger / condition / default branch, add boundary events | inspector, *edit* block |
 | Edit guardrails | inspector, *BPMNx enhancement* block: AI or Program, agent, envelope, tools, constraints, reviews, escalations, properties. Click a lane or pool band to edit its enhancement |

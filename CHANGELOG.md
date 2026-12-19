@@ -53,6 +53,14 @@ Tracked in the [v1.3 milestone](https://github.com/SergioMEsteves/bpmnx.org/mile
     can be restored. Unsaved edits are autosaved in the browser and offered
     back when the file is opened again. Storage sits behind one small interface
     so accounts and cloud storage can replace it. (#12)
+  - after first review: the **?** button opens a help panel on click; the
+    palette adds expanded sub-processes and pools (the first pool wraps the
+    existing process in a collaboration); the pool and lane inspector splits a
+    pool into lanes, adds and deletes lanes and deletes pools; arrow ends can be
+    dragged along their element to move the entry or exit point, or dropped on
+    another arrow to merge into it (or split from it) without a gateway; the
+    connect handle can merge into an arrow too; a lane-less pool grows to fit
+    new elements.
 - **Bench, fixes:** the speed selector had no effect (every speed ran at 0.5×).
 - **Tests:** Playwright E2E for the token animation and the editor, saving
   and versions (`tests/e2e/`), run in CI; every edited file is re-checked with

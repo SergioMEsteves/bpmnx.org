@@ -147,6 +147,13 @@
   .ef-row{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
   .ef-row input:not([type=checkbox]),.ef-row select{width:100%;background:var(--raised);border:1px solid var(--line2);color:var(--ink);border-radius:6px;padding:5px 7px;font:12px var(--font-ui)}
   .ef-row input[type=checkbox]{justify-self:start}
+  .ed-help{position:absolute;left:62px;top:62px;z-index:26;width:min(460px,calc(100% - 90px));max-height:calc(100% - 90px);overflow:auto;
+    background:rgba(22,26,34,.98);border:1px solid var(--escal);border-radius:12px;padding:10px 14px;font-size:12.5px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  .ed-help[hidden]{display:none}
+  .ed-help ul{margin:6px 0 0;padding-left:18px} .ed-help li{margin:5px 0;color:var(--muted)} .ed-help b{color:var(--ink)}
+  .ed-help .x{float:right;background:none;border:0;color:var(--muted);font-size:16px;line-height:1}
+  body:not(.editing) .ed-help{display:none}
+  .ed-join{fill:#FFD36E;stroke:#161A22;stroke-width:1.5;pointer-events:none}
   .ver-pop{position:absolute;left:50%;top:70px;transform:translateX(-50%);z-index:30;background:rgba(22,26,34,.98);
     border:1px solid var(--escal);border-radius:12px;padding:12px 14px;width:360px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
   .ver-pop input{width:100%;margin-top:8px;background:var(--raised);border:1px solid var(--line2);color:var(--ink);border-radius:7px;padding:7px 9px;font:13px var(--font-ui)}
@@ -325,18 +332,27 @@
   <div class="canvas-wrap" id="canvasWrap">
     <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
     <div class="palette" id="palette"></div>
+    <div class="ed-help" id="edHelp" hidden>
+      <div class="eyebrow">editing <button class="x" id="helpClose" title="Close">×</button></div>
+      <ul>
+        <li><b>Add</b>: pick a shape in the palette on the left, then click the canvas. ⊞ is a sub-process, ▤ a pool.</li>
+        <li><b>Move</b>: drag an element. It snaps to a 10px grid (hold Alt to place freely). Arrow keys nudge, Shift ×5.</li>
+        <li><b>Select several</b>: Shift-click, or Shift-drag a box on empty canvas.</li>
+        <li><b>Resize</b>: drag the corner squares of a task or sub-process, the bottom edge of a lane or pool, or a pool's right edge.</li>
+        <li><b>Connect</b>: select an element and drag the green ● onto another element. Drop it on an arrow to merge into that arrow, or on empty space to add the next task.</li>
+        <li><b>Arrows</b>: click one, then drag a segment to reshape it. Drag an end (yellow ○) along its element to move the entry or exit point, onto another element to reconnect, or onto another arrow to merge or split there. Double-click a segment to remove a bend; <i>Re-route</i> resets it.</li>
+        <li><b>Lanes and pools</b>: click a lane or pool band to select it; the inspector adds lanes, deletes, and edits its guardrails.</li>
+        <li><b>Rename</b>: double-click, F2 or Enter. <b>Delete</b>: Del or Backspace.</li>
+        <li><b>Undo / redo</b>: Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z. <b>Save</b>: Ctrl/Cmd+S. <b>New version</b>: Ctrl/Cmd+Shift+S.</li>
+      </ul>
+    </div>
     <div class="editbar" id="editBar">
       <button id="undoBtn" disabled>↶ Undo</button><button id="redoBtn" disabled>↷ Redo</button>
       <button id="rerouteBtn" disabled title="Let the router draw the selected arrow again">⤳ Re-route</button>
       <button id="saveBtn" title="Save (Ctrl/Cmd+S): writes back to the opened file where the browser allows, else downloads">💾 Save</button>
       <button id="versionBtn" title="Save as a new version (Ctrl/Cmd+Shift+S): name.vN.bpmn, kept in the Versions tab">＋ Version</button>
       <span class="tag" id="dirtyTag">saved</span>
-      <button id="helpBtn" class="q" title="Palette (left): click a shape, then click the canvas.
-Drag an element to move it (Alt: no grid snap); Shift-click or Shift-drag to select several; arrow keys nudge.
-Corner handles resize; lane and pool edges resize.
-Drag the ● next to a selected element to another element to connect them, or to empty space to add the next task.
-Select an arrow: drag a segment to reshape, drag an end to reconnect, double-click a segment to remove a bend.
-Double-click or F2 renames. Del deletes. Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo.">?</button>
+      <button id="helpBtn" class="q" title="How to edit">?</button>
     </div>
     <div class="legend" id="legend">
       <h4 title="Click to collapse">Reading the canvas ▾</h4>
@@ -3170,30 +3186,6 @@ function hitTarget(pt, allowPool){
   if(!best && allowPool) for(const p of STATE.diag.pools) if(pt.x>=p.x&&pt.x<=p.x+p.w&&pt.y>=p.y&&pt.y<=p.y+p.h) return p.id;
   return best&&best.id;
 }
-function reconnect(flowId, atStart, newRef){
-  const m=STATE.model, f=flowById(flowId); if(!f) return false;
-  const old=atStart?f.sourceRef:f.targetRef; if(!newRef||newRef===old) return false;
-  const isSeq=m.flowsById.has(flowId);
-  if(isSeq){
-    const n=m.nodesById.get(newRef);
-    if(!n){ logMsg('err','✕','a sequence flow must connect two elements'); renderLog(); return false; }
-    if(n.processId!==f.processId){ logMsg('err','✕','a sequence flow cannot leave its pool; use a message flow'); renderLog(); return false; }
-    if(atStart && n.local==='endEvent' || !atStart && (n.local==='startEvent'||n.local==='boundaryEvent')){
-      logMsg('err','✕',`${n.local} cannot ${atStart?'start':'receive'} a sequence flow`); renderLog(); return false; }
-  }
-  const nn=m.nodesById.get(newRef)||m.participantsById.get(newRef);
-  return commit(`reconnect arrow to ${nn&&nn.name||newRef}`,(doc,di)=>{
-    const fe=bpmnEl(doc,flowId); if(!fe) return false;
-    fe.setAttribute(atStart?'sourceRef':'targetRef',newRef);
-    if(isSeq){
-      const tag=atStart?'outgoing':'incoming';
-      const oe=bpmnEl(doc,old); if(oe){ kids(oe,BPMN,tag).filter(x=>txt(x)===flowId).forEach(x=>x.remove());
-        if(atStart && oe.getAttribute('default')===flowId) oe.removeAttribute('default'); }
-      const ne=bpmnEl(doc,newRef); if(ne) addFlowRef(doc,ne,tag,flowId);
-    }
-    const ed=di.edges.get(flowId); if(ed) ed.remove();          // the router draws the new connection
-  });
-}
 /* <incoming>/<outgoing> go first in a flow node, incoming before outgoing (BPMN schema order) */
 function addFlowRef(doc, nodeEl, tag, flowId){
   const pre=nodeEl.prefix?nodeEl.prefix+':':'';
@@ -3233,6 +3225,8 @@ const PALETTE=[
   {key:'serviceTask', icon:'⚙', label:'Service task (system or agent)'},
   {key:'exclusiveGateway', icon:'✕', label:'Exclusive gateway (decision)'},
   {key:'parallelGateway', icon:'+', label:'Parallel gateway (split / join)'},
+  {key:'subProcess', icon:'⊞', label:'Sub-process (expanded)'},
+  {key:'pool', icon:'▤', label:'Pool (participant)'},
 ];
 const TASK_CHOICES=['task','userTask','serviceTask','scriptTask','businessRuleTask','sendTask','receiveTask','manualTask'];
 const GATEWAY_CHOICES=['exclusiveGateway','parallelGateway','inclusiveGateway','eventBasedGateway'];
@@ -3297,6 +3291,7 @@ function createElementAt(key, pt, connectFrom){
     if(def) e.appendChild(mkBpmn(doc,def,{id:newId(doc,'EventDefinition')}));
     insertFlowElement(container,e);
     addShape(doc,id,{x:c.x-sz.w/2,y:c.y-sz.h/2,w:sz.w,h:sz.h}, /Gateway$/.test(local)?{isMarkerVisible:'true'}:null);
+    if(!at.parentId) growPoolToFit(doc,at.processId,{x:c.x-sz.w/2,y:c.y-sz.h/2,w:sz.w,h:sz.h});
     if(at.lane) setLane(doc,id,at.lane);
     if(connectFrom) addSequenceFlow(doc, connectFrom, id);
     made=id;
@@ -3642,6 +3637,14 @@ function renderScopeInspector(){
   const r=el('label','ef-row'); r.innerHTML='<span>Name</span>'; const i=el('input'); i.value=scopeTitle(kind,id)===id?'':scopeTitle(kind,id);
   i.addEventListener('change',()=>rename(id,i.value)); i.addEventListener('keydown',ev=>{ ev.stopPropagation(); if(ev.key==='Enter') i.blur(); });
   r.appendChild(i); sec.appendChild(r); main.appendChild(sec);
+  const acts=el('div','insp-actions');
+  const al=el('button','btn ghost');
+  const hasLanes=kind==='lane' || [...STATE.model.lanesById.values()].some(l=>l.processId===STATE.model.participantsById.get(id)?.processRef);
+  al.textContent=kind==='lane'?'+ Lane below':hasLanes?'+ Lane at bottom':'+ Split into lanes';
+  al.onclick=()=>kind==='lane'?addLane(null,id):addLane(id,null); acts.appendChild(al);
+  const dl=el('button','btn ghost'); dl.textContent='🗑 Delete '+(kind==='lane'?'lane':'pool'); dl.title=kind==='lane'?'Only an empty lane can be deleted':'Deletes the pool, its process and everything in it';
+  dl.onclick=deleteScope; acts.appendChild(dl);
+  sec.appendChild(acts);
   renderEnhEditor(main,kind,id);
   body.appendChild(main); ins.appendChild(body);
 }
@@ -3791,6 +3794,272 @@ async function openWithPicker(){
   }catch(err){ if(err.name!=='AbortError'){ logMsg('err','✕','open failed: '+err.message); renderLog(); } }
 }
 
+/* ---- arrow ports, merging into arrows (v1.3 feedback) ---- */
+function nearestSide(b,p){
+  const d=[['l',Math.abs(p.x-b.x)],['r',Math.abs(p.x-b.x-b.w)],['t',Math.abs(p.y-b.y)],['b',Math.abs(p.y-b.y-b.h)]];
+  return d.sort((u,v)=>u[1]-v[1])[0][0];
+}
+function portOn(b,side,p,free){
+  const cl=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+  if(side==='l'||side==='r'){ let y=cl(p.y,b.y+6,b.y+b.h-6); const c=b.y+b.h/2; if(!free) y=Math.abs(y-c)<8?c:cl(snap(y,ED.GRID),b.y+6,b.y+b.h-6); return {x:side==='l'?b.x:b.x+b.w,y}; }
+  let x=cl(p.x,b.x+6,b.x+b.w-6); const c=b.x+b.w/2; if(!free) x=Math.abs(x-c)<8?c:cl(snap(x,ED.GRID),b.x+6,b.x+b.w-6); return {x,y:side==='t'?b.y:b.y+b.h};
+}
+function routeBetween(pa,as,pb,bs,skipIds){
+  const d=STATE.diag, OBM=13, GP=110, bb=d.box;
+  const obstacles=[...d.boxes.entries()].map(([id,b])=>({id,x:b.x-OBM,y:b.y-OBM,w:b.w+2*OBM,h:b.h+2*OBM}));
+  return routeEdge(pa,as,pb,bs,obstacles,new Set(skipIds),{x:bb.x-GP,y:bb.y-GP,w:bb.w+2*GP,h:bb.h+2*GP});
+}
+/* the arrow segment under a point (other than `except`), with where on it */
+function hitArrow(pt, except){
+  const tol=8/STATE.view.k; let best=null;
+  for(const e of [...STATE.diag.edges, ...STATE.diag.mfEdges]){
+    if(e.id===except||!e.pts) continue;
+    for(let i=0;i<e.pts.length-1;i++){
+      const a=e.pts[i], b=e.pts[i+1];
+      if(isH(a,b)){ if(Math.abs(pt.y-a.y)<tol && pt.x>Math.min(a.x,b.x)+4 && pt.x<Math.max(a.x,b.x)-4){ const d=Math.abs(pt.y-a.y); if(!best||d<best.d) best={id:e.id,i,d,p:{x:snap(pt.x,ED.GRID),y:a.y},h:true}; } }
+      else if(isV(a,b)){ if(Math.abs(pt.x-a.x)<tol && pt.y>Math.min(a.y,b.y)+4 && pt.y<Math.max(a.y,b.y)-4){ const d=Math.abs(pt.x-a.x); if(!best||d<best.d) best={id:e.id,i,d,p:{x:a.x,y:snap(pt.y,ED.GRID)},h:false}; } }
+    }
+  }
+  if(best){ const ep=edgePts(best.id), a=ep[best.i], b=ep[best.i+1];
+    // keep the join point strictly inside the segment
+    if(best.h) best.p.x=Math.max(Math.min(a.x,b.x)+6,Math.min(Math.max(a.x,b.x)-6,best.p.x)); else best.p.y=Math.max(Math.min(a.y,b.y)+6,Math.min(Math.max(a.y,b.y)-6,best.p.y)); }
+  return best;
+}
+/* route for an arrow that joins `hit` (an arrow segment) from point `from` and then
+   shares its path to the end; or, for a split, leaves `hit` and runs to `to` */
+/* remove tiny jogs (a few px) the grid router leaves when two routes are stitched */
+function dejog(pts){
+  pts=pts.map(p=>({...p}));
+  for(let pass=0;pass<4;pass++){
+    let changed=false;
+    for(let i=1;i<pts.length-2;i++){
+      const a=pts[i], b=pts[i+1], L=Math.hypot(b.x-a.x,b.y-a.y);
+      if(L===0||L>=6) continue;
+      const v=isV(a,b), last=pts.length-1;
+      if(i+2<last){ const c=pts[i+2]; if(v){ b.y=a.y; c.y=a.y; } else { b.x=a.x; c.x=a.x; } changed=true; }
+      else if(i-1>0){ const z=pts[i-1]; if(v){ a.y=b.y; z.y=b.y; } else { a.x=b.x; z.x=b.x; } changed=true; }
+    }
+    pts=simplifyOrth(dedupePts(pts)); if(!changed) break;
+  }
+  return pts;
+}
+function mergeRoute(from, fromSide, hit, skip){
+  const ep=edgePts(hit.id), j=hit.p;
+  const side = hit.h ? (from.y<j.y?'t':'b') : (from.x<j.x?'l':'r');
+  const head=routeBetween(from,fromSide,j,side,skip);
+  return dejog(simplifyOrth(dedupePts([...head, ...ep.slice(hit.i+1)])));
+}
+function splitRoute(hit, to, toSide, skip){
+  const ep=edgePts(hit.id), j=hit.p;
+  const side = hit.h ? (to.y<j.y?'t':'b') : (to.x<j.x?'l':'r');
+  const tail=routeBetween(j,side,to,toSide,skip);
+  return dejog(simplifyOrth(dedupePts([...ep.slice(0,hit.i+1), ...tail])));
+}
+/* change an arrow's end and give it a hand-made route in one undoable step */
+function reconnectRouted(flowId, atStart, newRef, pts, what){
+  const m=STATE.model, f=flowById(flowId); if(!f) return false;
+  const old=atStart?f.sourceRef:f.targetRef, isSeq=m.flowsById.has(flowId);
+  if(newRef!==old && isSeq){
+    const n=m.nodesById.get(newRef);
+    if(!n||n.processId!==f.processId){ logMsg('err','✕','a sequence flow stays inside its pool'); renderLog(); return false; }
+  }
+  return commit(what,(doc,di)=>{
+    if(newRef!==old){
+      const fe=bpmnEl(doc,flowId); fe.setAttribute(atStart?'sourceRef':'targetRef',newRef);
+      if(isSeq){ const tag=atStart?'outgoing':'incoming'; const oe=bpmnEl(doc,old);
+        if(oe){ kids(oe,BPMN,tag).filter(x=>txt(x)===flowId).forEach(x=>x.remove()); if(atStart&&oe.getAttribute('default')===flowId) oe.removeAttribute('default'); }
+        addFlowRef(doc,bpmnEl(doc,newRef),tag,flowId); }
+    }
+    writeRoute(doc,di,flowId,pts);
+  });
+}
+function writeRoute(doc,di,id,pts){
+  let ed=di.edges.get(id);
+  if(!ed){ const plane=doc.getElementsByTagNameNS(DI,'BPMNPlane')[0];
+    ed=doc.createElementNS(DI,(plane.prefix?plane.prefix+':':'')+'BPMNEdge'); ed.setAttribute('id',id+'_di'); ed.setAttribute('bpmnElement',id); plane.appendChild(ed); di.edges.set(id,ed); }
+  setWps(ed,dedupePts(pts)); markManualEdge(ed,true);
+}
+/* where an arrow end goes when dropped at p: its own element (move the port),
+   another element (reconnect), or another arrow (merge / split) */
+function planEndDrop(flowId, atStart, p, free){
+  const f=flowById(flowId), pts=edgePts(flowId); if(!f||!pts) return null;
+  const isMsg=!STATE.model.flowsById.has(flowId);
+  const ownRef=atStart?f.sourceRef:f.targetRef, otherRef=atStart?f.targetRef:f.sourceRef;
+  const otherPt=atStart?pts[pts.length-1]:pts[0], otherBox=endBox(otherRef);
+  const otherSide=otherBox?nearestSide(otherBox,otherPt):'l';
+  const tgt=hitTarget(p,isMsg);
+  if(tgt){
+    const b=endBox(tgt); const side=nearestSide(b,p), port=portOn(b,side,p,free);
+    const route=atStart?routeBetween(port,side,otherPt,otherSide,[tgt,otherRef]):routeBetween(otherPt,otherSide,port,side,[otherRef,tgt]);
+    return {kind:tgt===ownRef?'port':'reconnect', ref:tgt, pts:route, box:b};
+  }
+  if(!isMsg){
+    const hit=hitArrow(p,flowId);
+    if(hit){ const h=flowById(hit.id); if(h && STATE.model.flowsById.has(hit.id) && h.processId===f.processId){
+      if(!atStart) return {kind:'merge', ref:h.targetRef, hit, pts:mergeRoute(otherPt,otherSide,hit,[otherRef,h.targetRef])};
+      return {kind:'split', ref:h.sourceRef, hit, pts:splitRoute(hit,otherPt,otherSide,[h.sourceRef,otherRef])};
+    } }
+  }
+  return null;
+}
+
+/* ---- pools, lanes, sub-processes (v1.3 feedback) ---- */
+function openBand(di,y0,dh){
+  const m=STATE.model;
+  for(const [id,sh] of di.shapes){
+    const b=getB(sh), scope=m.lanesById.has(id)||m.participantsById.has(id);
+    if(b.y>=y0-0.5) setB(sh,{x:b.x,y:b.y+dh});
+    else if(scope && b.y+b.h>y0-0.5) setB(sh,{x:b.x,y:b.y,w:b.w,h:b.h+dh});
+  }
+  for(const ed of di.edges.values()) setWps(ed,getWps(ed).map(p=>({x:p.x,y:p.y>=y0-0.5?p.y+dh:p.y})));
+}
+/* wrap every process in a pool, creating the collaboration (first pool added to a plain process) */
+function ensureCollaboration(doc,di){
+  const m=STATE.model, defs=doc.documentElement;
+  let collab=doc.getElementsByTagNameNS(BPMN,'collaboration')[0];
+  if(collab) return collab;
+  collab=mkBpmn(doc,'collaboration',{id:newId(doc,'Collaboration')});
+  const firstProc=[...defs.childNodes].find(c=>c.nodeType===1&&c.namespaceURI===BPMN&&c.localName==='process');
+  defs.insertBefore(collab, firstProc||null);
+  const d=STATE.diag;
+  for(const [pid] of m.processesById){
+    const part=mkBpmn(doc,'participant',{id:newId(doc,'Participant'), name:bpmnEl(doc,pid)?.getAttribute('name')||'Process', processRef:pid});
+    collab.appendChild(part);
+    const ids=[...m.nodesById.values()].filter(n=>n.processId===pid).map(n=>n.id);
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    for(const id of ids){ const b=d.boxes.get(id); if(!b) continue; x0=Math.min(x0,b.x); y0=Math.min(y0,b.y); x1=Math.max(x1,b.x+b.w); y1=Math.max(y1,b.y+b.h+20); }
+    for(const l of d.lanes) if(m.lanesById.get(l.id)?.processId===pid){ x0=Math.min(x0,l.x); y0=Math.min(y0,l.y); x1=Math.max(x1,l.x+l.w); y1=Math.max(y1,l.y+l.h); }
+    if(!isFinite(x0)){ x0=100; y0=100; x1=700; y1=300; }
+    const hasLanes=d.lanes.some(l=>m.lanesById.get(l.id)?.processId===pid);
+    const box=hasLanes?{x:x0-30,y:y0,w:x1-x0+30,h:y1-y0}:{x:x0-70,y:y0-40,w:x1-x0+110,h:y1-y0+60};
+    addShape(doc,part.getAttribute('id'),box,{isHorizontal:'true'});
+  }
+  const plane=doc.getElementsByTagNameNS(DI,'BPMNPlane')[0]; if(plane) plane.setAttribute('bpmnElement',collab.getAttribute('id'));
+  return collab;
+}
+function addPool(pt){
+  let made=null;
+  commit('add pool',(doc,di)=>{
+    const collab=ensureCollaboration(doc,di);
+    const partIds=new Set([...doc.getElementsByTagNameNS(BPMN,'participant')].map(p=>p.getAttribute('id')));
+    const pools=[...doc.getElementsByTagNameNS(DI,'BPMNShape')].filter(sh=>partIds.has(sh.getAttribute('bpmnElement'))).map(getB);   // fresh: ensureCollaboration may have just added some
+    const x=pools.length?Math.min(...pools.map(b=>b.x)):snap(pt.x-300,ED.GRID), w=pools.length?Math.max(...pools.map(b=>b.x+b.w))-x:600;
+    let y=snap(pt.y-100,ED.GRID); const h=200;
+    if(pools.some(b=>y<b.y+b.h&&y+h>b.y)) y=Math.max(...pools.map(b=>b.y+b.h))+30;
+    const pid=newId(doc,'Process'), proc=mkBpmn(doc,'process',{id:pid,isExecutable:'false'});
+    const procs=[...doc.documentElement.childNodes].filter(c=>c.nodeType===1&&c.namespaceURI===BPMN&&c.localName==='process');
+    const after=procs.length?procs[procs.length-1].nextSibling:null;
+    doc.documentElement.insertBefore(proc, after||[...doc.documentElement.childNodes].find(c=>c.nodeType===1&&c.namespaceURI===DI)||null);
+    const partId=newId(doc,'Participant');
+    const part=mkBpmn(doc,'participant',{id:partId,name:'New pool',processRef:pid});
+    const firstMf=kids(collab,BPMN,'messageFlow')[0]; collab.insertBefore(part, firstMf||[...collab.childNodes].find(c=>c.nodeType===1&&c.namespaceURI===BPMN&&c.localName!=='participant'&&c.localName!=='documentation'&&c.localName!=='extensionElements')||null);
+    addShape(doc,partId,{x,y,w,h},{isHorizontal:'true'});
+    made=partId;
+  });
+  if(made){ STATE.selectedScope={kind:'participant',id:made}; STATE.selectedId=null; STATE.selectedEdge=null; ED.sel=new Set(); renderDiagram(); renderInspector(); }
+}
+/* add a lane: below `afterLane`, or the first two lanes of a pool that has none */
+function addLane(poolId, afterLaneId){
+  const m=STATE.model, d=STATE.diag;
+  const part=poolId&&m.participantsById.get(poolId);
+  const pid=afterLaneId?m.lanesById.get(afterLaneId).processId:part&&part.processRef;
+  if(!pid||!m.processesById.has(pid)){ logMsg('err','✕','this pool has no process (black box): add elements to it first'); renderLog(); return; }
+  const poolB=part?d.pools.find(p=>p.id===poolId):d.pools.find(p=>p.id===[...m.participantsById.values()].find(q=>q.processRef===pid)?.id);
+  const H=150;
+  let made=null;
+  commit('add lane',(doc,di)=>{
+    const proc=bpmnEl(doc,pid);
+    let ls=kid(proc,BPMN,'laneSet');
+    const mkLane=name=>mkBpmn(doc,'lane',{id:newId(doc,'Lane'),name});
+    if(!ls){
+      // first lanes: one around what is there, one new below it
+      if(!poolB){ logMsg('err','✕','add a pool first'); return false; }
+      ls=mkBpmn(doc,'laneSet',{id:newId(doc,'LaneSet')});
+      const before=[...proc.childNodes].find(c=>c.nodeType===1&&c.namespaceURI===BPMN&&!['documentation','extensionElements','auditing','monitoring','property'].includes(c.localName));
+      proc.insertBefore(ls,before||null);
+      const a=mkLane('Lane 1'); ls.appendChild(a);
+      for(const n of m.nodesById.values()) if(n.processId===pid && !n.parentId){ const r=mkBpmn(doc,'flowNodeRef'); r.textContent=n.id; a.appendChild(r); }
+      const top={x:poolB.x+30,y:poolB.y,w:poolB.w-30,h:poolB.h};
+      addShape(doc,a.getAttribute('id'),top,{isHorizontal:'true'});
+      openBand(di,poolB.y+poolB.h,H);
+      const shA=[...doc.getElementsByTagNameNS(DI,'BPMNShape')].find(s=>s.getAttribute('bpmnElement')===a.getAttribute('id')); setB(shA,top);  // openBand grew it too
+      const b=mkLane('Lane 2'); ls.appendChild(b);
+      addShape(doc,b.getAttribute('id'),{x:top.x,y:top.y+top.h,w:top.w,h:H},{isHorizontal:'true'});
+      made=b.getAttribute('id');
+    } else {
+      const ref=afterLaneId?d.lanes.find(l=>l.id===afterLaneId):d.lanes.filter(l=>m.lanesById.get(l.id)?.processId===pid).sort((u,v)=>(v.y+v.h)-(u.y+u.h))[0];
+      if(!ref) return false;
+      const refEl=bpmnEl(doc,ref.id);
+      const y0=ref.y+ref.h;
+      openBand(di,y0,H);
+      const shRef=[...doc.getElementsByTagNameNS(DI,'BPMNShape')].find(s=>s.getAttribute('bpmnElement')===ref.id); setB(shRef,{x:ref.x,y:ref.y,w:ref.w,h:ref.h});
+      const nl=mkLane('New lane'); refEl.parentNode.insertBefore(nl, refEl.nextSibling);
+      addShape(doc,nl.getAttribute('id'),{x:ref.x,y:y0,w:ref.w,h:H},{isHorizontal:'true'});
+      made=nl.getAttribute('id');
+    }
+  });
+  if(made){ STATE.selectedScope={kind:'lane',id:made}; STATE.selectedId=null; STATE.selectedEdge=null; ED.sel=new Set(); renderDiagram(); renderInspector(); }
+}
+function deleteScope(){
+  const sc=STATE.selectedScope; if(!sc) return false;
+  const m=STATE.model, d=STATE.diag;
+  if(sc.kind==='lane'){
+    const lane=m.lanesById.get(sc.id), b=d.lanes.find(l=>l.id===sc.id);
+    const inside=[...m.nodesById.values()].filter(n=>n.laneId===sc.id);
+    if(inside.length){ logMsg('err','✕',`lane ${lane.name||lane.id} still holds ${inside.length} element(s): move or delete them first`); renderLog(); return false; }
+    if([...m.lanesById.values()].some(l=>l.ancestors.includes(sc.id))){ logMsg('err','✕','delete the inner lanes first'); renderLog(); return false; }
+    STATE.selectedScope=null;
+    return commit(`delete lane ${lane.name||lane.id}`,(doc,di)=>{
+      const e=bpmnEl(doc,sc.id); const ls=e.parentNode; e.remove();
+      const sh=di.shapes.get(sc.id); if(sh){ sh.remove(); di.shapes.delete(sc.id); }
+      if(!kids(ls,BPMN,'lane').length) ls.remove();
+      if(b){ const siblings=[...d.lanes].filter(l=>l.id!==sc.id&&m.lanesById.get(l.id)?.processId===lane.processId);
+        if(siblings.length) openBand(di,b.y+b.h,-b.h); }
+    });
+  }
+  const part=m.participantsById.get(sc.id); if(!part) return false;
+  const nodes=new Set([...m.nodesById.values()].filter(n=>n.processId===part.processRef).map(n=>n.id));
+  const flows=new Set([...m.flowsById.values()].filter(f=>f.processId===part.processRef).map(f=>f.id));
+  m.messageFlows.filter(f=>f.sourceRef===sc.id||f.targetRef===sc.id||nodes.has(f.sourceRef)||nodes.has(f.targetRef)).forEach(f=>flows.add(f.id));
+  STATE.selectedScope=null;
+  return commit(`delete pool ${part.name||part.id}`,(doc,di)=>{
+    for(const fid of flows){ const fe=bpmnEl(doc,fid); if(fe) fe.remove(); const ed=di.edges.get(fid); if(ed) ed.remove(); }
+    for(const id of nodes){ const sh=di.shapes.get(id); if(sh) sh.remove(); }
+    for(const l of m.lanesById.values()) if(l.processId===part.processRef){ const sh=di.shapes.get(l.id); if(sh) sh.remove(); }
+    const pe=part.processRef&&bpmnEl(doc,part.processRef);
+    // a process another pool still references stays
+    if(pe && ![...m.participantsById.values()].some(q=>q.id!==part.id&&q.processRef===part.processRef)) pe.remove();
+    bpmnEl(doc,sc.id).remove(); const sh=di.shapes.get(sc.id); if(sh) sh.remove();
+  });
+}
+/* a pool without lanes grows to hold a new element dropped near its edge */
+function growPoolToFit(doc, processId, box){
+  const m=STATE.model; if([...m.lanesById.values()].some(l=>l.processId===processId)) return;
+  const part=[...m.participantsById.values()].find(q=>q.processRef===processId); if(!part) return;
+  const sh=[...doc.getElementsByTagNameNS(DI,'BPMNShape')].find(x=>x.getAttribute('bpmnElement')===part.id); if(!sh) return;
+  const b=getB(sh), M=20;
+  const x0=Math.min(b.x,box.x-M-30), y0=Math.min(b.y,box.y-M), x1=Math.max(b.x+b.w,box.x+box.w+M), y1=Math.max(b.y+b.h,box.y+box.h+M);
+  if(x0!==b.x||y0!==b.y||x1!==b.x+b.w||y1!==b.y+b.h) setB(sh,{x:x0,y:y0,w:x1-x0,h:y1-y0});
+}
+function addSubProcess(pt){
+  const at=containerAt(pt);
+  if(!at||at.blackBox){ logMsg('err','✕','drop the sub-process inside a pool that has a process'); renderLog(); return; }
+  const W=360,H=200, x=snap(pt.x-W/2,ED.GRID), y=snap(pt.y-H/2,ED.GRID);
+  let made=null;
+  commit('add sub-process',(doc,di)=>{
+    const container=bpmnEl(doc,at.parentId||at.processId);
+    const id=newId(doc,'SubProcess'), sp=mkBpmn(doc,'subProcess',{id,name:'New sub-process'});
+    const st=newId(doc,'Event'); sp.appendChild(mkBpmn(doc,'startEvent',{id:st}));
+    insertFlowElement(container,sp);
+    addShape(doc,id,{x,y,w:W,h:H},{isExpanded:'true'});
+    addShape(doc,st,{x:x+30,y:y+H/2-18,w:36,h:36});
+    if(!at.parentId) growPoolToFit(doc,at.processId,{x,y,w:W,h:H});
+    if(at.lane) setLane(doc,id,at.lane);
+    made=id;
+  });
+  if(made){ ED.sel=new Set([made]); select(made); }
+}
+
 /* ---- drawing the edit affordances ---- */
 function drawEditOverlay(root){
   const d=STATE.diag, ov=svgNode('g',{id:'editOverlay'});
@@ -3831,7 +4100,8 @@ function edPointerDown(e){
     try{svg.setPointerCapture(e.pointerId);}catch(_){} e.stopPropagation(); e.preventDefault(); };
   if(ED.armed){
     const key=ED.armed; armPalette(null); e.stopPropagation(); e.preventDefault();
-    createElementAt(key, p); STATE._panMoved=true; return;
+    if(key==='pool') addPool(p); else if(key==='subProcess') addSubProcess(p); else createElementAt(key, p);
+    STATE._panMoved=true; return;
   }
   if(t.classList.contains('ed-conn')) return start({type:'conn', from:t.getAttribute('data-for')});
   if(t.classList.contains('ed-h')){ const id=t.getAttribute('data-for');
@@ -3900,19 +4170,27 @@ function edPointerMove(e){
     g.pts=dragSegment(g.pts0, g.i, off, f&&endBox(f.sourceRef), f&&endBox(f.targetRef));
     prev.appendChild(svgNode('polyline',{class:'ed-route',points:g.pts.map(q=>q.x+','+q.y).join(' ')}));
   } else if(g.type==='end'){
+    g.plan=planEndDrop(STATE.selectedEdge, g.end===0, p, free);
     const other=g.end===0?g.pts0[g.pts0.length-1]:g.pts0[0];
-    const f=flowById(STATE.selectedEdge), isMsg=f&&!STATE.model.flowsById.has(f.id);
-    g.target=hitTarget(p,isMsg); g.p=p;
-    prev.appendChild(svgNode('line',{class:'ed-route',x1:other.x,y1:other.y,x2:p.x,y2:p.y}));
-    const tb=g.target&&endBox(g.target);
-    if(tb) prev.appendChild(svgNode('rect',{class:'ed-ghost',x:tb.x-4,y:tb.y-4,width:tb.w+8,height:tb.h+8,rx:6}));
+    if(g.plan){
+      prev.appendChild(svgNode('polyline',{class:'ed-route',points:g.plan.pts.map(q=>q.x+','+q.y).join(' ')}));
+      if(g.plan.box && g.plan.kind==='reconnect') prev.appendChild(svgNode('rect',{class:'ed-ghost',x:g.plan.box.x-4,y:g.plan.box.y-4,width:g.plan.box.w+8,height:g.plan.box.h+8,rx:6}));
+      if(g.plan.hit) prev.appendChild(svgNode('circle',{class:'ed-join',cx:g.plan.hit.p.x,cy:g.plan.hit.p.y,r:6}));
+    } else prev.appendChild(svgNode('line',{class:'ed-route',x1:other.x,y1:other.y,x2:p.x,y2:p.y}));
   } else if(g.type==='conn'){
     const b=STATE.diag.boxes.get(g.from); g.p=p; g.target=hitTarget(p,true);
     if(g.target===g.from) g.target=null;
-    prev.appendChild(svgNode('line',{class:'ed-route',x1:b.x+b.w/2,y1:b.y+b.h/2,x2:p.x,y2:p.y}));
+    g.hit = !g.target ? hitArrow(p,null) : null;
+    if(g.hit){ const h=flowById(g.hit.id), src=STATE.model.nodesById.get(g.from);
+      if(!(STATE.model.flowsById.has(g.hit.id) && src && h.processId===src.processId && h.targetRef!==g.from)) g.hit=null; }
+    if(g.hit){ const side=nearestSide(b,g.hit.p), from=portOn(b,side,g.hit.p,true);
+      g.mpts=mergeRoute(from,side,g.hit,[g.from,flowById(g.hit.id).targetRef]);
+      prev.appendChild(svgNode('polyline',{class:'ed-route',points:g.mpts.map(q=>q.x+','+q.y).join(' ')}));
+      prev.appendChild(svgNode('circle',{class:'ed-join',cx:g.hit.p.x,cy:g.hit.p.y,r:6})); }
+    else prev.appendChild(svgNode('line',{class:'ed-route',x1:b.x+b.w/2,y1:b.y+b.h/2,x2:p.x,y2:p.y}));
     const tb=g.target&&endBox(g.target);
     if(tb) prev.appendChild(svgNode('rect',{class:'ed-ghost',x:tb.x-4,y:tb.y-4,width:tb.w+8,height:tb.h+8,rx:6}));
-    else { const sz=sizeFor('task'); prev.appendChild(svgNode('rect',{class:'ed-ghost',x:snap(p.x,G)-sz.w/2,y:snap(p.y,G)-sz.h/2,width:sz.w,height:sz.h,rx:6})); }
+    else if(!g.hit){ const sz=sizeFor('task'); prev.appendChild(svgNode('rect',{class:'ed-ghost',x:snap(p.x,G)-sz.w/2,y:snap(p.y,G)-sz.h/2,width:sz.w,height:sz.h,rx:6})); }
   } else if(g.type==='marquee'){
     g.r={x:Math.min(g.p0.x,p.x),y:Math.min(g.p0.y,p.y),w:Math.abs(dx),h:Math.abs(dy)};
     prev.appendChild(svgNode('rect',{class:'ed-marquee',x:g.r.x,y:g.r.y,width:g.r.w,height:g.r.h}));
@@ -3934,9 +4212,17 @@ function edPointerUp(e){
   else if(g.type==='band') done=spaceAt(g.y0, g.dh||0, g.what);
   else if(g.type==='wide') done=widenPool(g.id, g.dw||0);
   else if(g.type==='seg' && g.pts) done=setEdgeRoute(STATE.selectedEdge, g.pts, 'reshape arrow');
-  else if(g.type==='end') done=reconnect(STATE.selectedEdge, g.end===0, g.target);
+  else if(g.type==='end' && g.plan){
+    const pl=g.plan, nm=id=>{ const n=STATE.model.nodesById.get(id)||STATE.model.participantsById.get(id); return n&&n.name||id; };
+    const what = pl.kind==='port' ? 'move arrow '+(g.end===0?'exit':'entry') : pl.kind==='reconnect' ? 'reconnect arrow to '+nm(pl.ref)
+      : pl.kind==='merge' ? 'merge arrow into '+pl.hit.id : 'split arrow from '+pl.hit.id;
+    done=reconnectRouted(STATE.selectedEdge, g.end===0, pl.ref, pl.pts, what);
+  }
   else if(g.type==='conn'){
     if(g.target) done=connect(g.from, g.target);
+    else if(g.hit){ const to=flowById(g.hit.id).targetRef, a=STATE.model.nodesById.get(g.from);
+      if(a.local==='endEvent'){ logMsg('err','✕','an end event has no outgoing flow'); renderLog(); }
+      else done=commit(`merge ${label0(a)} into ${g.hit.id}`,(doc,di)=>{ const id=addSequenceFlow(doc,g.from,to); writeRoute(doc,di,id,g.mpts); }); }
     else { const at=containerAt(g.p), src=STATE.model.nodesById.get(g.from);
       if(at && !at.blackBox && at.processId===src.processId && (at.parentId||null)===(src.parentId||null)) done=!!createElementAt('task', g.p, g.from);
       else { logMsg('err','✕','drop the new task in the same pool (and sub-process) as the element it follows'); renderLog(); } }
@@ -3973,7 +4259,7 @@ function edKey(e){
   if(mod && (e.key==='z'||e.key==='Z')){ e.preventDefault(); e.shiftKey?redo():undo(); return true; }
   if(mod && (e.key==='y'||e.key==='Y')){ e.preventDefault(); redo(); return true; }
   if(e.key==='Escape'){ if(ED.armed){ armPalette(null); return true; } ED.sel=new Set(); clearSelection(); return true; }
-  if(e.key==='Delete'||e.key==='Backspace'){ e.preventDefault(); deleteSelection(); return true; }
+  if(e.key==='Delete'||e.key==='Backspace'){ e.preventDefault(); if(STATE.selectedScope && !STATE.selectedId && !STATE.selectedEdge) deleteScope(); else deleteSelection(); return true; }
   if((e.key==='F2'||e.key==='Enter') && STATE.selectedId){ e.preventDefault(); inlineRename(STATE.selectedId); return true; }
   const arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
   if(arrows[e.key]){
@@ -4073,6 +4359,8 @@ function wire(){
   $('#undoBtn').addEventListener('click',undo);
   $('#redoBtn').addEventListener('click',redo);
   $('#saveBtn').addEventListener('click',saveDoc);
+  $('#helpBtn').addEventListener('click',()=>{ const h=$('#edHelp'); h.hidden=!h.hidden; });
+  $('#helpClose').addEventListener('click',()=>{ $('#edHelp').hidden=true; });
   $('#versionBtn').addEventListener('click',askVersionNote);
   $('#rerouteBtn').addEventListener('click',()=>{ if(STATE.selectedEdge) rerouteEdge(STATE.selectedEdge); });
   window.addEventListener('beforeunload',e=>{ if(ED.dirty){ e.preventDefault(); e.returnValue=''; } });
