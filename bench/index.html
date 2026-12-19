@@ -831,7 +831,9 @@ const STATE = {
   model:null, diag:null, validation:[], log:[],
   tokens:[], tokenSeq:0, running:false, timer:null, speed:1,
   manualBranch:true, pending:null, selectedId:null, selectedEdge:null,
-  view:{k:1, tx:0, ty:0}, contentBox:{x:0,y:0,w:1000,h:600}
+  view:{k:1, tx:0, ty:0}, contentBox:{x:0,y:0,w:1000,h:600},
+  tokGhosts:[], tokRaf:0,
+  tokAnim:new Map()   // token id -> {at, pts, len, t0, dur}: where it is drawn and how it got there
 };
 
 /* ---- geometry per node kind ---- */
@@ -1733,7 +1735,7 @@ function startNodes(m){
   return [...m.nodesById.values()].filter(n=>n.incoming.length===0);
 }
 function resetSim(silent){
-  STATE.tokens=[]; STATE.tokenSeq=0; STATE.pending=null; pauseRun();
+  STATE.tokens=[]; STATE.tokenSeq=0; STATE.pending=null; pauseRun(); STATE.tokAnim.clear(); STATE.tokGhosts=[];
   for(const s of startNodes(STATE.model)) STATE.tokens.push({id:++STATE.tokenSeq, at:s.id});
   if(!silent){ STATE.log=[]; logMsg('sys','sys','simulation reset — '+STATE.tokens.length+' token(s) at start');
     const alt=[...STATE.model.nodesById.values()].filter(n=>n.local==='startEvent'&&!STATE.tokens.some(t=>t.at===n.id));
@@ -1751,8 +1753,10 @@ function boundariesOf(n){
 }
 function isJoin(n){ return n && n.local==='parallelGateway' && n.incoming.length>1; }
 /* a token arriving at a parallel join waits there until every incoming branch has arrived */
-function placeToken(list,id,targetRef){
-  list.push(isJoin(nodeById(targetRef)) ? {id, at:targetRef, _wait:true} : {id, at:targetRef});
+function placeToken(list,id,targetRef,via){
+  const t=isJoin(nodeById(targetRef)) ? {id, at:targetRef, _wait:true} : {id, at:targetRef};
+  if(via) t.via=via;                       // flow travelled, so the token animates along its arrow
+  list.push(t);
 }
 /* options for a token that needs a human decision before it can move, or null */
 function decisionFor(tok){
@@ -1799,12 +1803,12 @@ function step(){
     if(outs.length===0){ logMsg('done','✓',`token ${tok.id} completed at ${label(n)}`); continue; }
     const isExclusive = n.local==='exclusiveGateway'||n.local==='inclusiveGateway'||n.local==='eventBasedGateway';
     if(n.local==='parallelGateway' && outs.length>1){
-      for(const f of outs){ placeToken(next,++STATE.tokenSeq,f.targetRef); movedEnhanced=enhEnter(f.targetRef)||movedEnhanced; }
+      for(const f of outs){ placeToken(next,++STATE.tokenSeq,f.targetRef,f.id); movedEnhanced=enhEnter(f.targetRef)||movedEnhanced; }
       logMsg('enter','⑂',`parallel fork at ${label(n)} → ${outs.length} tokens`);
     } else {
       const f=outs[0];                                    // auto mode: default / first path
       if(isExclusive && outs.length>1) logMsg('sys','⑂',`auto branch at ${label(n)} → ${trim(name(f.targetRef),22)}`);
-      placeToken(next,tok.id,f.targetRef);
+      placeToken(next,tok.id,f.targetRef,f.id);
       movedEnhanced = enhEnter(f.targetRef)||movedEnhanced;
     }
   }
@@ -1826,7 +1830,7 @@ function fireJoins(tokens,onEnter){
     let drop=jn.incoming.length;
     out=out.filter(t=>!(t._wait&&t.at===jid&&drop-->0));
     logMsg('enter','⑃',`parallel join at ${label(jn)} — all ${jn.incoming.length} branches arrived`);
-    for(const f of outFlows(jn)){ placeToken(out,++STATE.tokenSeq,f.targetRef); onEnter(f.targetRef); }
+    for(const f of outFlows(jn)){ placeToken(out,++STATE.tokenSeq,f.targetRef,f.id); onEnter(f.targetRef); }
   }
   return out;
 }
@@ -1856,24 +1860,93 @@ function enhEnter(nodeId){
 }
 function name(id){const n=STATE.model.nodesById.get(id);return n?label(n):id;}
 
-/* ---- token rendering (animated transform) ---- */
+/* ---- token rendering ----
+   Token positions live in STATE.tokAnim, not in the SVG, so a re-render
+   (selection, inspector, editing) never resets a token mid-move. A token that
+   changed element travels along the arrow it took, driven by requestAnimationFrame. */
+function polyLen(pts){ let L=0; for(let i=1;i<pts.length;i++) L+=Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y); return L; }
+function pointAtLen(pts,d){
+  for(let i=1;i<pts.length;i++){
+    const a=pts[i-1], b=pts[i], s=Math.hypot(b.x-a.x,b.y-a.y);
+    if(d<=s||i===pts.length-1){ const t=s?Math.min(1,Math.max(0,d/s)):1; return {x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t}; }
+    d-=s;
+  }
+  return pts[0];
+}
+function easeInOut(t){ return t<.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2; }
+function tokenPathFor(tok,fromPos){
+  const d=STATE.diag, tb=d.boxes.get(tok.at); if(!tb) return null;
+  const to=center(tb);
+  const e=tok.via && d.edges.find(e=>e.id===tok.via);
+  if(e && e.pts && e.pts.length>=2){
+    const sb=d.boxes.get(e.from);
+    const start = fromPos || (sb?center(sb):e.pts[0]);
+    return dedupePts([start, ...e.pts, to]);
+  }
+  const fb=tok.from && d.boxes.get(tok.from);
+  const start = fromPos || (fb?center(fb):null);
+  return start ? [start,to] : [to];
+}
+function tokenPos(a,now){
+  if(a.pts.length<2 || !a.dur) return a.pts[a.pts.length-1];
+  const t=Math.min(1,Math.max(0,(now-a.t0)/a.dur));
+  return pointAtLen(a.pts, a.len*easeInOut(t));
+}
 function renderTokens(){
-  const layer=$('#tokenLayer'); if(!layer) return;
-  const existing=new Map([...layer.children].map(c=>[c.getAttribute('data-tok'),c]));
+  const layer=$('#tokenLayer'); if(!layer||!STATE.diag) return;
+  const now=performance.now();
   const live=new Set();
   for(const tok of STATE.tokens){
     const box=STATE.diag.boxes.get(tok.at); if(!box) continue;
-    const c=center(box); live.add(String(tok.id));
-    let g=existing.get(String(tok.id));
+    live.add(tok.id);
+    let a=STATE.tokAnim.get(tok.id);
+    if(!a || a.at!==tok.at || a.via!==tok.via){
+      // new move: start from wherever the token is drawn now (mid-move included)
+      const fromPos = a ? tokenPos(a,now) : null;
+      const pts=(a||tok.via||tok.from) ? tokenPathFor(tok, a&&!tok.via?fromPos:null) : [center(box)];
+      const len=polyLen(pts);
+      const dur = REDUCED||pts.length<2 ? 0 : Math.max(220, Math.min(speedMs()*0.85, len*2.2));
+      // a token leaving an element waits for any consumed token still travelling into it
+      // (a parallel join fires in the same step as its last branch arrives)
+      const from=tok.via ? (STATE.diag.edges.find(e=>e.id===tok.via)||{}).from : null;
+      let t0=now;
+      for(const gh of STATE.tokGhosts) if(gh.at===from) t0=Math.max(t0, gh.t0+gh.dur);
+      a={at:tok.at, via:tok.via, pts, len, t0, dur};
+      STATE.tokAnim.set(tok.id,a);
+    }
+  }
+  STATE.tokGhosts=STATE.tokGhosts.filter(gh=>now<gh.t0+gh.dur);
+  for(const [id,a] of [...STATE.tokAnim]) if(!live.has(id)){
+    STATE.tokAnim.delete(id);
+    if(a.dur && now<a.t0+a.dur) STATE.tokGhosts.push(Object.assign({ghost:'g'+id},a));   // finish its trip, then vanish
+  }
+  for(const gh of STATE.tokGhosts) live.add(gh.ghost);
+  const existing=new Map([...layer.children].map(c=>[c.getAttribute('data-tok'),c]));
+  for(const id of live){
+    let g=existing.get(String(id));
     if(!g){
-      g=svgNode('g',{'data-tok':tok.id});
-      g.style.transition = REDUCED?'none':'transform .45s cubic-bezier(.5,.05,.3,1)';
+      g=svgNode('g',{'data-tok':id});
       g.appendChild(svgNode('circle',{r:9,fill:'#FFD36E',stroke:'#0F1218','stroke-width':1.5,filter:'url(#glowTok)'}));
       layer.appendChild(g);
     }
-    g.setAttribute('transform',`translate(${c.x} ${c.y})`);
+    existing.delete(String(id));
   }
-  for(const [id,g] of existing) if(!live.has(id)) g.remove();
+  for(const g of existing.values()) g.remove();
+  paintTokens();
+}
+function paintTokens(){
+  const layer=$('#tokenLayer'); if(!layer) return;
+  const now=performance.now(); let moving=false;
+  for(const g of [...layer.children]){
+    const key=g.getAttribute('data-tok');
+    const a=key[0]==='g' ? STATE.tokGhosts.find(gh=>gh.ghost===key) : STATE.tokAnim.get(Number(key));
+    if(!a || (a.ghost && now>=a.t0+a.dur)){ if(a&&a.ghost) g.remove(); continue; }
+    const p=tokenPos(a,now);
+    g.setAttribute('transform',`translate(${p.x} ${p.y})`);
+    g.style.visibility = now<a.t0 ? 'hidden' : '';          // queued behind a join: not drawn yet
+    if(a.dur && now<a.t0+a.dur) moving=true;
+  }
+  if(moving && !STATE.tokRaf) STATE.tokRaf=requestAnimationFrame(()=>{ STATE.tokRaf=0; paintTokens(); });
 }
 
 /* ---- manual branch picker (HTML overlay) ---- */
@@ -1916,14 +1989,14 @@ function chooseBranch(o){
   const rest=STATE.tokens.filter(t=>t!==p.tok);
   let en=null;
   if(o.kind==='boundary'){
-    rest.push({id:p.tok.id, at:o.target});               // token jumps to the boundary event
+    rest.push({id:p.tok.id, at:o.target, from:p.tok.at});  // token moves onto the boundary event
     logMsg('escal','⚡',`boundary event "${label(o.node)}" fired on ${label(p.node)} — normal completion skipped`);
     en=enhEnter(o.target);
   } else if(o.outs){                                     // normal completion of a forking host
-    for(const f of o.outs){ placeToken(rest,++STATE.tokenSeq,f.targetRef); en=enhEnter(f.targetRef)||en; }
+    for(const f of o.outs){ placeToken(rest,++STATE.tokenSeq,f.targetRef,f.id); en=enhEnter(f.targetRef)||en; }
     logMsg('enter','✓',`${label(p.node)} completed normally`);
   } else {
-    placeToken(rest,p.tok.id,o.target);
+    placeToken(rest,p.tok.id,o.target,o.flow&&o.flow.id);
     logMsg('enter','✓',`${o.kind==='normal'?'completed normally':'branch chosen'} at ${label(p.node)} → ${trim(name(o.target),22)}`);
     en=enhEnter(o.target);
   }

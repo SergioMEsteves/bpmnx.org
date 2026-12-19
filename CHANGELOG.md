@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3 — unreleased
+
+Tooling release: the BPMNx 1.1 language and namespace are unchanged.
+Tracked in the [v1.3 milestone](https://github.com/SergioMEsteves/bpmnx.org/milestone/1).
+
+- **Bench, simulation:** the live token now travels along the arrow it takes
+  instead of jumping to the next element, and keeps moving through re-renders
+  (auto-selecting an enhanced step used to redraw the diagram and reset it).
+  Parallel joins wait for the last branch to arrive before the merged token
+  leaves. `prefers-reduced-motion` keeps the instant move. (#6)
+- **Tests:** Playwright E2E for the token animation (`tests/e2e/`), run in CI;
+  `tests/fixtures/bench/parallel-join.bpmn`.
+
 ## 1.1 — 2026-11
 
 Spec: see `spec/SPECIFICATION.md` §10 for the normative changes.
