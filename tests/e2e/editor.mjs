@@ -113,6 +113,35 @@ await page.keyboard.press('Delete');
 C.check(await page.evaluate(id => !STATE.model.nodesById.has(id) && ![...STATE.model.nodesById.values()].some(n => n.attachedToRef === id) && ![...STATE.model.flowsById.values()].some(f => f.targetRef === id), app.id), 'Delete removes the element, its boundary events and its arrows');
 C.check(await page.evaluate(id => STATE.model.nodesById.get(id).outgoing.length === 0, made.id), '…and the incoming/outgoing references at the other end');
 
+// ---- BPMNx enhancements (#11) ----
+const fill = async (label, val) => {
+  const c = page.locator('.enh-edit .ef-row', { hasText: label }).first().locator('input,textarea,select').first();
+  const kind = await c.evaluate(e => e.tagName + ':' + (e.type || ''));
+  if (kind.startsWith('SELECT')) await c.selectOption(val);
+  else if (kind === 'INPUT:checkbox') await c.setChecked(val);
+  else { await c.fill(val); await c.evaluate(e => e.dispatchEvent(new Event('change'))); }
+};
+await page.evaluate(() => select('Task_Classify'));
+await fill('Confidence', '0.9');
+await fill('Tools denied', 'payments.charge: never charges');
+const pol = await page.evaluate(() => { const e = effectivePolicy(STATE.model, STATE.model.nodesById.get('Task_Classify')); return { conf: e.confidenceThreshold.val, deny: e.toolDeny.map(t => t.ref) }; });
+C.check(pol.conf === 0.9 && pol.deny.includes('payments.charge') && pol.deny.includes('email.send'), 'envelope edits reach the resolved policy (lane deny still inherited)');
+await page.click('.enh-edit button:has-text("+ escalation")');
+const routes = await page.evaluate(() => [...document.querySelectorAll('.enh-edit .ef-row')].filter(r => r.textContent.startsWith('Route to')).map(r => [...r.querySelectorAll('option')].map(o => o.value)));
+const reach = await page.evaluate(() => [...reachableFrom(STATE.model, STATE.model.nodesById.get('Task_Classify'))]);
+C.check(routes.length === 1 && routes[0].slice(1).every(v => reach.includes(v)), 'escalation targets offered are only reachable elements');
+const plain = await page.evaluate(() => [...STATE.model.nodesById.values()].find(n => !n.enh && n.local === 'serviceTask').id);
+await page.evaluate(id => select(id), plain);
+await page.click('.enh-edit button:has-text("Program")');
+C.check(await page.evaluate(id => STATE.model.nodesById.get(id).enh?.determinism, plain) === 'deterministic', 'a plain task can be enhanced as Program');
+await page.click('.enh-edit button:has-text("Remove enhancement")');
+C.check(await page.evaluate(id => !STATE.model.nodesById.get(id).enh && !kid(bpmnEl(STATE.model.doc, id), BPMN, 'extensionElements'), plain), 'removing it leaves no empty extensionElements');
+const laneSpot = await page.evaluate(() => { const l = STATE.diag.lanes.find(l => l.id === 'Lane_AI'); const v = STATE.view, svg = $('#canvas'); const q = svg.createSVGPoint(); q.x = (l.x + 60) * v.k + v.tx; q.y = (l.y + l.h - 15) * v.k + v.ty; const r = q.matrixTransform(svg.getScreenCTM()); return { x: r.x, y: r.y }; });
+await page.mouse.click(laneSpot.x, laneSpot.y);
+C.check(await page.evaluate(() => STATE.selectedScope && STATE.selectedScope.id === 'Lane_AI'), 'clicking a lane band selects the lane');
+await fill('Tools denied', 'email.send\nbilling\nsms.send: no texting');
+C.check(await page.evaluate(() => effectivePolicy(STATE.model, STATE.model.nodesById.get('Task_Draft')).toolDeny.some(t => t.ref === 'sms.send')), 'a lane deny added in the form is inherited by its elements');
+
 // ---- the edited document is still valid BPMN + BPMNx ----
 const edited = await page.evaluate(() => STATE.srcText);
 const dir = mkdtempSync(join(tmpdir(), 'bench-e2e-'));

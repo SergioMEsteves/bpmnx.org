@@ -147,6 +147,11 @@
   .ef-row{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
   .ef-row input:not([type=checkbox]),.ef-row select{width:100%;background:var(--raised);border:1px solid var(--line2);color:var(--ink);border-radius:6px;padding:5px 7px;font:12px var(--font-ui)}
   .ef-row input[type=checkbox]{justify-self:start}
+  .ef-row.full{grid-template-columns:1fr;gap:3px}
+  .ef-row textarea{width:100%;background:var(--raised);border:1px solid var(--line2);color:var(--ink);border-radius:6px;padding:5px 7px;font:12px var(--font-mono);resize:vertical}
+  .ef-sub{margin-top:12px;font-family:var(--font-mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--escal)}
+  .enh-edit{margin-top:12px}
+  .btn.mini{font-size:11px;padding:3px 8px;margin-top:6px;margin-right:6px}
   #editBtn.on{background:var(--escal);color:var(--bg);font-weight:600}
   body.editing #tokenLayer{pointer-events:none}
   body.editing .node{cursor:move !important}
@@ -1380,7 +1385,7 @@ function renderDiagram(){
   for(const l of d.lanes) for(const p of d.pools)
     if(l.x>=p.x && l.y>=p.y-1 && l.y<p.y+p.h) laneLeft.set(p.id, Math.min(laneLeft.get(p.id)??Infinity, l.x));
   for(const p of d.pools){
-    const g=svgNode('g');
+    const g=svgNode('g',{'data-scope':'participant:'+p.id});
     g.appendChild(svgNode('rect',{x:p.x,y:p.y,width:p.w,height:p.h,rx:4,
       fill: p.enhanced?'rgba(124,138,168,.05)':'rgba(255,255,255,.012)',
       stroke:'#2A3140','stroke-width':1.2}));
@@ -1397,7 +1402,7 @@ function renderDiagram(){
   }
   // lanes
   for(const l of d.lanes){
-    const g=svgNode('g');
+    const g=svgNode('g',{'data-scope':'lane:'+l.id});
     g.appendChild(svgNode('rect',{x:l.x,y:l.y,width:l.w,height:l.h,
       fill:l.enhanced?'rgba(67,199,166,.045)':'transparent',
       stroke:'#232A38','stroke-width':1}));
@@ -2083,24 +2088,25 @@ function pauseRun(){ STATE.running=false; clearInterval(STATE.timer); STATE.time
    INSPECTOR
    =================================================================== */
 function select(id, keep){
-  STATE.selectedId=id;
+  STATE.selectedId=id; STATE.selectedScope=null;
   STATE.selectedEdge=null;       // selecting a node clears any selected arrow
   renderDiagram();               // re-render to move selection ring
   renderInspector();
 }
 function selectEdge(id){
-  STATE.selectedEdge=id;
+  STATE.selectedEdge=id; STATE.selectedScope=null;
   STATE.selectedId=null;
   renderDiagram();
   renderInspector();
 }
-function clearSelection(){ STATE.selectedId=null; STATE.selectedEdge=null; renderDiagram(); renderInspector(); }
+function clearSelection(){ STATE.selectedId=null; STATE.selectedEdge=null; STATE.selectedScope=null; renderDiagram(); renderInspector(); }
 
 function renderInspector(){
   const ins=$('#inspector'), empty=$('#inspEmpty');
   // remove previous body
   const old=$('#inspBody'); if(old) old.remove();
   if(STATE.selectedEdge){ empty.style.display='none'; renderEdgeInspector(); return; }
+  if(STATE.selectedScope && ED.on){ empty.style.display='none'; renderScopeInspector(); return; }
   const n = STATE.selectedId? STATE.model.nodesById.get(STATE.selectedId):null;
   if(!n){ empty.style.display=''; return; }
   empty.style.display='none';
@@ -2130,7 +2136,7 @@ function renderInspector(){
 
   const main=el('div','insp-body');
   renderBrief(main,n);
-  if(ED.on) renderEditFields(main,n);
+  if(ED.on){ renderEditFields(main,n); const tmp=el('div'); renderEnhEditor(tmp,'element',n.id); while(tmp.firstChild) main.insertBefore(tmp.firstChild, main.children[1]||null); }
   if(n.enh){
     renderResolver(main,n);
     renderAgent(main,n);
@@ -2869,6 +2875,7 @@ function applyText(text){
   if(STATE.selectedId && !m.nodesById.has(STATE.selectedId)) STATE.selectedId=null;
   if(STATE.selectedEdge && !m.flowsById.has(STATE.selectedEdge) && !m.messageFlows.some(f=>f.id===STATE.selectedEdge)) STATE.selectedEdge=null;
   ED.sel=new Set([...ED.sel].filter(id=>m.nodesById.has(id)));
+  if(STATE.selectedScope && !(STATE.selectedScope.kind==='lane'?m.lanesById:m.participantsById).has(STATE.selectedScope.id)) STATE.selectedScope=null;
   // shapes may have moved under the tokens: drop tokens on deleted elements, redraw the rest in place
   STATE.tokens=STATE.tokens.filter(t=>m.nodesById.has(t.at)); STATE.tokens.forEach(t=>{delete t.via; delete t.from;});
   STATE.tokAnim.clear(); STATE.tokGhosts=[];
@@ -2905,7 +2912,7 @@ function setEditMode(on){
     if(applyText(xmlOf(docWithDI()))){ ED.undo.push({text:before,label:'freeze layout'}); ED.redo=[];
       logMsg('sys','✎','edit mode: layout written to BPMNDI so every shape has a fixed position'); renderLog(); }
   } else renderDiagram();
-  if(!on){ ED.sel=new Set(); armPalette(null); }
+  if(!on){ ED.sel=new Set(); armPalette(null); if(STATE.selectedScope){ STATE.selectedScope=null; renderInspector(); } }
   updateEditBar();
 }
 function updateEditBar(){
@@ -3447,6 +3454,186 @@ function renderEditFields(root, n){
   root.insertBefore(sec, root.firstChild);
 }
 
+/* ---- BPMNx enhancement editing (#11) ----
+   The form reads the enhancement straight from the document (raw values, so
+   nothing is lost to parsing) and every change rewrites the whole marker in
+   schema order. The validator then reports on the result as usual. */
+const ENH_HOST_OF={element:'enhancement', lane:'laneEnhancement', participant:'participantEnhancement'};
+function enhanceable(n){
+  if(TASK_TYPES.has(n.local)||SUBPROC_TYPES.has(n.local)||ENH_GATEWAYS.has(n.local)||n.local==='intermediateCatchEvent') return true;
+  return (n.local==='startEvent'||n.local==='endEvent'||n.local==='boundaryEvent') && n.eventDefs.length>0;
+}
+function bx(e,local){ return e?kids(e,STATE.model.bpmnxNs,local):[]; }
+function readEnh(hostEl, kind){
+  const ns=STATE.model.bpmnxNs, ext=kid(hostEl,BPMN,'extensionElements');
+  const node=ext&&kid(ext,ns,ENH_HOST_OF[kind]); if(!node) return null;
+  const a=(e,k)=>e&&e.hasAttribute(k)?e.getAttribute(k):'';
+  const ag=bx(node,'agent')[0], env=bx(node,'envelope')[0];
+  return {
+    determinism:a(node,'determinism'), boundary:a(node,'boundary'),
+    agent: ag?{role:a(ag,'role'), modelClass:a(ag,'modelClass'), systemPrompt:txt(bx(ag,'systemPrompt')[0]),
+      inputContract:txt(bx(ag,'inputContract')[0]), outputContract:txt(bx(ag,'outputContract')[0])}:null,
+    envelope: env?{confidenceThreshold:a(env,'confidenceThreshold'), maxSteps:a(env,'maxSteps'), timeBudget:a(env,'timeBudget'),
+      retryPolicy:a(env,'retryPolicy'), audited:a(env,'audited')==='true', irreversible:a(env,'irreversible')==='true',
+      toolAllow:bx(env,'toolAllow').map(t=>({ref:a(t,'ref'),label:txt(t)})), toolDeny:bx(env,'toolDeny').map(t=>({ref:a(t,'ref'),label:txt(t)})),
+      constraints:bx(env,'constraint').map(c=>({type:a(c,'type'),text:txt(c)}))}:null,
+    reviews:bx(node,'review').map(r=>({kind:a(r,'kind')||'critic', maxRetries:a(r,'maxRetries'), onFailRef:a(r,'onFailRef'), criteria:bx(r,'criterion').map(txt)})),
+    escalations:bx(node,'escalation').map(s=>({when:a(s,'when'), targetRef:a(s,'targetRef'), sla:a(s,'sla'), text:txt(s)})),
+    properties:bx(node,'property').map(p=>({name:a(p,'name'), value:txt(p)})),
+  };
+}
+function writeEnh(doc, hostId, kind, data){
+  const host=bpmnEl(doc,hostId); if(!host) return false;
+  const ns=STATE.model.bpmnxNs, ver=STATE.model.bpmnxVersion||'1.1';
+  let pre=doc.documentElement.lookupPrefix(ns);
+  if(!pre){ pre='bpmnx'; doc.documentElement.setAttributeNS('http://www.w3.org/2000/xmlns/','xmlns:bpmnx',ns); }
+  let ext=kid(host,BPMN,'extensionElements');
+  const old=ext&&kid(ext,ns,ENH_HOST_OF[kind]);
+  if(!data){ if(old) old.remove(); if(ext && ![...ext.childNodes].some(c=>c.nodeType===1)) ext.remove(); return; }
+  const X=(local,attrs,text)=>{ const e=doc.createElementNS(ns,pre+':'+local);
+    for(const k in attrs||{}) if(attrs[k]!==''&&attrs[k]!=null&&attrs[k]!==false) e.setAttribute(k,String(attrs[k]));
+    if(text) e.textContent=text; return e; };
+  const node=X(ENH_HOST_OF[kind],{version:ver, determinism:kind==='lane'?'':data.determinism||'nondeterministic', boundary:kind==='participant'?data.boundary:''});
+  if(data.agent && kind!=='lane'){ const ag=X('agent',{role:data.agent.role||'agent', modelClass:data.agent.modelClass});
+    for(const k of ['systemPrompt','inputContract','outputContract']) if(data.agent[k]) ag.appendChild(X(k,null,data.agent[k]));
+    node.appendChild(ag); }
+  const v=data.envelope;
+  if(v){ const env=X('envelope',{confidenceThreshold:v.confidenceThreshold, maxSteps:v.maxSteps, timeBudget:v.timeBudget,
+      retryPolicy:v.retryPolicy, audited:v.audited?'true':'', irreversible:kind==='element'&&v.irreversible?'true':''});
+    v.toolAllow.forEach(t=>t.ref&&env.appendChild(X('toolAllow',{ref:t.ref},t.label)));
+    v.toolDeny.forEach(t=>t.ref&&env.appendChild(X('toolDeny',{ref:t.ref},t.label)));
+    v.constraints.forEach(c=>c.text&&env.appendChild(X('constraint',{type:c.type},c.text)));
+    node.appendChild(env); }
+  if(kind!=='lane') data.reviews.forEach(r=>{ const re=X('review',{kind:r.kind, maxRetries:r.maxRetries, onFailRef:kind==='element'?r.onFailRef:''});
+    (r.criteria.length?r.criteria:['(criterion)']).forEach(c=>re.appendChild(X('criterion',null,c))); node.appendChild(re); });
+  if(kind==='element') data.escalations.forEach(s=>node.appendChild(X('escalation',{when:s.when||'(condition)', targetRef:s.targetRef, sla:s.sla},s.text)));
+  data.properties.forEach(p=>p.name&&node.appendChild(X('property',{name:p.name},p.value)));
+  if(old) ext.replaceChild(node,old);
+  else {
+    if(!ext){ ext=mkBpmn(doc,'extensionElements'); const docu=kids(host,BPMN,'documentation'); host.insertBefore(ext, docu.length?docu[docu.length-1].nextSibling:host.firstChild); }
+    ext.appendChild(node);
+  }
+}
+function scopeTitle(kind,id){ const m=STATE.model, o=kind==='lane'?m.lanesById.get(id):kind==='participant'?m.participantsById.get(id):m.nodesById.get(id); return (o&&o.name)||id; }
+function editEnh(kind, id, what, change){
+  return commit(`${what} · ${scopeTitle(kind,id)}`,doc=>{
+    const host=bpmnEl(doc,id); if(!host) return false;
+    const cur=readEnh(host,kind);
+    const next=change(cur?JSON.parse(JSON.stringify(cur)):null);
+    if(next===false) return false;
+    writeEnh(doc,id,kind,next);
+  });
+}
+function blankEnh(kind){
+  return {determinism:'nondeterministic', boundary:kind==='participant'?'blackBox':'', agent:kind==='lane'?null:{role:'agent',modelClass:'',systemPrompt:'',inputContract:'',outputContract:''},
+    envelope:{confidenceThreshold:'',maxSteps:'',timeBudget:'',retryPolicy:'',audited:false,irreversible:false,toolAllow:[],toolDeny:[],constraints:[]},
+    reviews:[], escalations:[], properties:[]};
+}
+/* lines "ref: note" ⇄ tools; "[type] text" ⇄ constraints; "name = value" ⇄ properties */
+const toolsToText=a=>a.map(t=>t.ref+(t.label?': '+t.label:'')).join('\n');
+const textToTools=s=>s.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{ const i=l.indexOf(':'); return i<0?{ref:l,label:''}:{ref:l.slice(0,i).trim(),label:l.slice(i+1).trim()}; });
+const consToText=a=>a.map(c=>(c.type?`[${c.type}] `:'')+c.text).join('\n');
+const textToCons=s=>s.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{ const m=/^\[([^\]]*)\]\s*(.*)$/.exec(l); return m?{type:m[1],text:m[2]}:{type:'',text:l}; });
+const propsToText=a=>a.map(p=>`${p.name} = ${p.value}`).join('\n');
+const textToProps=s=>s.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{ const i=l.indexOf('='); return i<0?{name:l,value:''}:{name:l.slice(0,i).trim(),value:l.slice(i+1).trim()}; });
+
+function renderEnhEditor(root, kind, id){
+  const host=bpmnEl(STATE.model.doc,id); if(!host) return;
+  const e=readEnh(host,kind);
+  const n=kind==='element'?STATE.model.nodesById.get(id):null;
+  const sec=el('section','block edit-fields enh-edit');
+  sec.innerHTML=`<div class="eyebrow">BPMNx ${kind==='element'?'enhancement':kind==='lane'?'lane enhancement':'participant enhancement'}</div>`;
+  const ed=(what,fn)=>editEnh(kind,id,what,fn);
+  if(!e){
+    if(n && !enhanceable(n)){ const p=el('div','note'); p.textContent=n.local==='intermediateThrowEvent'?'Throw events are not enhanceable (spec §4.1).':'Only tasks, sub-processes, decisions, catch events and typed start, end and boundary events can carry an enhancement. Give this event a trigger first.'; sec.appendChild(p); root.appendChild(sec); return; }
+    const acts=el('div','insp-actions');
+    const mk=(lab,det)=>{ const b=el('button','btn ghost'); b.textContent=lab; b.onclick=()=>ed('add enhancement',()=>Object.assign(blankEnh(kind),{determinism:det})); acts.appendChild(b); };
+    if(kind==='lane') mk('+ Add lane guardrails','');
+    else { mk('+ AI (nondeterministic)','nondeterministic'); mk('+ Program (deterministic)','deterministic'); }
+    sec.appendChild(acts); root.appendChild(sec); return;
+  }
+  const row=(lab,ctl,full)=>{ const r=el('label','ef-row'+(full?' full':'')); const s=el('span'); s.textContent=lab; r.appendChild(s); r.appendChild(ctl); sec.appendChild(r); return ctl; };
+  const inp=(val,ph,on)=>{ const i=el('input'); i.value=val||''; i.placeholder=ph||''; i.addEventListener('change',()=>on(i.value.trim())); i.addEventListener('keydown',ev=>{ ev.stopPropagation(); if(ev.key==='Enter') i.blur(); }); return i; };
+  const area=(val,ph,on)=>{ const t=el('textarea'); t.value=val||''; t.placeholder=ph||''; t.rows=Math.max(2,(val||'').split('\n').length); t.addEventListener('change',()=>on(t.value)); t.addEventListener('keydown',ev=>ev.stopPropagation()); return t; };
+  const sel=(opts,val,on)=>{ const s=el('select'); opts.forEach(([v,t])=>{ const o=el('option'); o.value=v; o.textContent=t; s.appendChild(o); }); s.value=val||''; s.addEventListener('change',()=>on(s.value)); return s; };
+  const chk=(val,on)=>{ const c=el('input'); c.type='checkbox'; c.checked=!!val; c.addEventListener('change',()=>on(c.checked)); return c; };
+  const sub=t=>{ const h=el('div','ef-sub'); h.textContent=t; sec.appendChild(h); };
+  // targets an escalation or review may route to: elements reachable by sequence flow (spec §7, E-REF-UNREACHABLE)
+  const targets=n?[...reachableFrom(STATE.model,n)].map(t=>STATE.model.nodesById.get(t)).filter(Boolean).map(t=>[t.id,label0(t)]):[];
+
+  if(kind!=='lane') row('Operated by', sel([['nondeterministic','AI (model judgment)'],['deterministic','Program (fixed logic)']], e.determinism, v=>ed('set determinism',d=>{d.determinism=v; return d;})));
+  if(kind==='participant') row('Boundary', sel([['blackBox','Black box'],['whiteBox','White box']], e.boundary||'blackBox', v=>ed('set boundary',d=>{d.boundary=v; return d;})));
+  if(kind!=='lane'){
+    sub('Agent');
+    const a=e.agent||{role:'',modelClass:'',systemPrompt:'',inputContract:'',outputContract:''};
+    const setA=(k,what)=>v=>ed(what,d=>{ d.agent=d.agent||{role:'agent',modelClass:'',systemPrompt:'',inputContract:'',outputContract:''}; d.agent[k]=v; if(k==='role'&&!v) d.agent=null; return d; });
+    row('Role', inp(a.role,'e.g. qualifier (empty removes the agent)',setA('role','set agent role')));
+    row('Model class', inp(a.modelClass,'e.g. frontier-reasoning',setA('modelClass','set model class')));
+    row('System prompt', area(a.systemPrompt,'',setA('systemPrompt','edit system prompt')),true);
+    row('Input contract', inp(a.inputContract,'',setA('inputContract','edit input contract')));
+    row('Output contract', inp(a.outputContract,ENH_GATEWAYS.has(n&&n.local)?'outcomes: approve | refer | reject':'',setA('outputContract','edit output contract')));
+  }
+  sub('Envelope');
+  const v=e.envelope||blankEnh(kind).envelope;
+  const setV=(k,what,conv)=>val=>ed(what,d=>{ d.envelope=d.envelope||blankEnh(kind).envelope; d.envelope[k]=conv?conv(val):val; return d; });
+  row('Confidence ≥', inp(v.confidenceThreshold,'0–1',setV('confidenceThreshold','set confidence threshold')));
+  row('Max steps', inp(v.maxSteps,'',setV('maxSteps','set max steps')));
+  row('Time budget', inp(v.timeBudget,'ISO duration, e.g. PT30S',setV('timeBudget','set time budget')));
+  row('Retry policy', inp(v.retryPolicy,'e.g. exponential-3',setV('retryPolicy','set retry policy')));
+  row('Audited', chk(v.audited,setV('audited','set audited')));
+  if(kind==='element') row('Irreversible', chk(v.irreversible,setV('irreversible','set irreversible')));
+  row('Tools allowed', area(toolsToText(v.toolAllow),'one per line: ref: what it is for',setV('toolAllow','edit allowed tools',textToTools)),true);
+  row('Tools denied', area(toolsToText(v.toolDeny),'one per line: ref: why',setV('toolDeny','edit denied tools',textToTools)),true);
+  row('Constraints', area(consToText(v.constraints),'one per line, optional [type] first',setV('constraints','edit constraints',textToCons)),true);
+
+  if(kind!=='lane'){
+    sub('Reviews');
+    e.reviews.forEach((r,i)=>{
+      const setR=(k,what,conv)=>val=>ed(what,d=>{ d.reviews[i][k]=conv?conv(val):val; return d; });
+      row(`#${i+1} kind`, sel([['critic','Critic'],['adversary','Adversary']], r.kind, setR('kind','set review kind')));
+      row('Criteria', area(r.criteria.join('\n'),'one per line',setR('criteria','edit review criteria',s=>s.split('\n').map(x=>x.trim()).filter(Boolean))),true);
+      row('Max retries', inp(r.maxRetries,'2',setR('maxRetries','set review retries')));
+      if(kind==='element') row('On fail →', sel([['','(stay)'],...targets], r.onFailRef, setR('onFailRef','set review fail route')));
+      const rm=el('button','btn ghost mini'); rm.textContent='remove review'; rm.onclick=()=>ed('remove review',d=>{ d.reviews.splice(i,1); return d; }); sec.appendChild(rm);
+    });
+    const addR=el('button','btn ghost mini'); addR.textContent='+ review'; addR.onclick=()=>ed('add review',d=>{ d.reviews.push({kind:'critic',maxRetries:'',onFailRef:'',criteria:['output meets the contract']}); return d; }); sec.appendChild(addR);
+  }
+  if(kind==='element'){
+    sub('Escalations');
+    e.escalations.forEach((s,i)=>{
+      const setS=(k,what)=>val=>ed(what,d=>{ d.escalations[i][k]=val; return d; });
+      row(`#${i+1} when`, inp(s.when,'condition',setS('when','set escalation condition')));
+      row('Route to', sel([['','(no route)'],...targets], s.targetRef, setS('targetRef','set escalation target')));
+      row('SLA', inp(s.sla,'e.g. PT4H',setS('sla','set escalation SLA')));
+      row('Note', inp(s.text,'',setS('text','edit escalation note')));
+      const rm=el('button','btn ghost mini'); rm.textContent='remove escalation'; rm.onclick=()=>ed('remove escalation',d=>{ d.escalations.splice(i,1); return d; }); sec.appendChild(rm);
+    });
+    const addS=el('button','btn ghost mini'); addS.textContent='+ escalation'; addS.onclick=()=>ed('add escalation',d=>{ d.escalations.push({when:'confidence below threshold',targetRef:'',sla:'',text:''}); return d; }); sec.appendChild(addS);
+  }
+  sub('Properties');
+  row('Properties', area(propsToText(e.properties),'one per line: name = value',val=>ed('edit properties',d=>{ d.properties=textToProps(val); return d; })),true);
+  const acts=el('div','insp-actions');
+  const rm=el('button','btn ghost'); rm.textContent='Remove enhancement'; rm.onclick=()=>ed('remove enhancement',()=>null); acts.appendChild(rm);
+  sec.appendChild(acts);
+  root.appendChild(sec);
+}
+/* lanes and pools are selected by clicking their band in edit mode */
+function renderScopeInspector(){
+  const ins=$('#inspector'), {kind,id}=STATE.selectedScope;
+  const body=el('div'); body.id='inspBody';
+  const head=el('div','insp-head');
+  head.innerHTML=`<div class="eyebrow">${kind==='lane'?'Lane':'Pool (participant)'}</div><div class="insp-title"></div><div class="insp-sub"></div>`;
+  head.querySelector('.insp-title').textContent=scopeTitle(kind,id); head.querySelector('.insp-sub').textContent=id;
+  body.appendChild(head);
+  const main=el('div','insp-body');
+  const sec=el('section','block edit-fields'); sec.innerHTML='<div class="eyebrow">edit</div>';
+  const r=el('label','ef-row'); r.innerHTML='<span>Name</span>'; const i=el('input'); i.value=scopeTitle(kind,id)===id?'':scopeTitle(kind,id);
+  i.addEventListener('change',()=>rename(id,i.value)); i.addEventListener('keydown',ev=>{ ev.stopPropagation(); if(ev.key==='Enter') i.blur(); });
+  r.appendChild(i); sec.appendChild(r); main.appendChild(sec);
+  renderEnhEditor(main,kind,id);
+  body.appendChild(main); ins.appendChild(body);
+}
+
 /* ---- drawing the edit affordances ---- */
 function drawEditOverlay(root){
   const d=STATE.diag, ov=svgNode('g',{id:'editOverlay'});
@@ -3459,6 +3646,8 @@ function drawEditOverlay(root){
         x:s.x, y:y-4, width:s.w, height:8})); }
     if(s.kind==='pool') ov.appendChild(svgNode('rect',{class:'ed-wide','data-pool':s.id,x:s.x+s.w-4,y:s.y,width:8,height:s.h}));
   }
+  if(STATE.selectedScope){ const sc=STATE.selectedScope, b=(sc.kind==='lane'?d.lanes:d.pools).find(x=>x.id===sc.id);
+    if(b) ov.appendChild(svgNode('rect',{class:'ed-sel',x:b.x+2,y:b.y+2,width:b.w-4,height:b.h-4,rx:3})); }
   const sel=new Set(ED.sel); if(STATE.selectedId) sel.add(STATE.selectedId);
   for(const id of sel){
     const b=d.boxes.get(id), n=STATE.model.nodesById.get(id); if(!b||!n) continue;
@@ -3478,6 +3667,7 @@ function drawEditOverlay(root){
 
 /* ---- pointer handling in edit mode ---- */
 function edPointerDown(e){
+  STATE._panMoved=false;          // a new gesture: forget any click-swallow left by the last one
   if(!ED.on || !STATE.model || (e.button!==undefined && e.button!==0)) return;
   const t=e.target, svg=$('#canvas'), p=diagPoint(e.clientX,e.clientY);
   const start=(drag)=>{ ED.drag=Object.assign({p0:p, moved:false, pid:e.pointerId},drag);
@@ -3736,7 +3926,11 @@ function wire(){
   svg.addEventListener('click',e=>{
     if(STATE._panMoved){ e.stopPropagation(); STATE._panMoved=false; return; }
     if(ED.on && (e.target===svg || e.target.id==='viewRoot' || e.target.closest('#editOverlay')===null && !e.target.closest('.node,.edge'))){
-      if(ED.sel.size||STATE.selectedId||STATE.selectedEdge){ ED.sel=new Set(); clearSelection(); } return; }
+      const sc=e.target.closest&&e.target.closest('[data-scope]');
+      ED.sel=new Set(); STATE.selectedId=null; STATE.selectedEdge=null;
+      if(sc){ const [kind,...rest]=sc.getAttribute('data-scope').split(':'); STATE.selectedScope={kind,id:rest.join(':')}; }
+      else STATE.selectedScope=null;
+      renderDiagram(); renderInspector(); return; }
     // genuine click on empty canvas → clear an outlined arrow
     if(STATE.selectedEdge && (e.target===svg || (e.target.id==='viewRoot'))){
       STATE.selectedEdge=null; renderDiagram(); renderInspector();

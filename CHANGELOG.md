@@ -37,6 +37,14 @@ Tracked in the [v1.3 milestone](https://github.com/SergioMEsteves/bpmnx.org/mile
     boundary events, arrows and every reference). The inspector's *edit* block
     sets name, type, event trigger, flow condition and default branch, and adds
     boundary events. (#10)
+  - BPMNx enhancements: in edit mode the inspector edits the whole marker on
+    an element, lane or pool (click a lane or pool band to select it): AI or
+    Program, agent (role, model class, prompt, contracts), envelope (confidence,
+    max steps, time budget, retry, audited, irreversible, allowed and denied
+    tools, constraints), reviews, escalations and properties. Review and
+    escalation targets are limited to reachable elements, so
+    `E-REF-UNREACHABLE` is prevented rather than reported. Every change
+    re-resolves the policy and re-validates. (#11)
 - **Bench, fixes:** the speed selector had no effect (every speed ran at 0.5×).
 - **Tests:** Playwright E2E for the token animation and the editor
   (`tests/e2e/`), run in CI; `tests/fixtures/bench/parallel-join.bpmn`.
