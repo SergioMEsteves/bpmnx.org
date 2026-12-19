@@ -45,9 +45,20 @@ Tracked in the [v1.3 milestone](https://github.com/SergioMEsteves/bpmnx.org/mile
     escalation targets are limited to reachable elements, so
     `E-REF-UNREACHABLE` is prevented rather than reported. Every change
     re-resolves the policy and re-validates. (#11)
+  - saving: Ctrl/Cmd+S writes back to a file opened with *Open file…* where
+    the browser allows (File System Access API), otherwise downloads; saved
+    files carry full BPMNDI and `exporter="BPMNx Bench" exporterVersion="1.3"`.
+    *＋ Version* (Ctrl/Cmd+Shift+S) writes `name.vN.bpmn` and keeps it, with a
+    note and a change summary, in the new **Versions** tab, where any version
+    can be restored. Unsaved edits are autosaved in the browser and offered
+    back when the file is opened again. Storage sits behind one small interface
+    so accounts and cloud storage can replace it. (#12)
 - **Bench, fixes:** the speed selector had no effect (every speed ran at 0.5×).
-- **Tests:** Playwright E2E for the token animation and the editor
-  (`tests/e2e/`), run in CI; `tests/fixtures/bench/parallel-join.bpmn`.
+- **Tests:** Playwright E2E for the token animation and the editor, saving
+  and versions (`tests/e2e/`), run in CI; every edited file is re-checked with
+  `tools/validate_bpmnx.py --strict`. New fixture
+  `tests/fixtures/bench/parallel-join.bpmn`. (#13)
+- **Docs:** README *Editing* section with every gesture and shortcut.
 
 ## 1.1 — 2026-11
 

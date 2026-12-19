@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BPMNx Bench — test harness for BPMNx 1.1</title>
+<title>BPMNx Bench — editor and test harness for BPMNx 1.1</title>
 <style>
   :root{
     --bg:#0F1218; --panel:#161A22; --raised:#1C2230; --raised2:#222A3A;
@@ -147,6 +147,14 @@
   .ef-row{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
   .ef-row input:not([type=checkbox]),.ef-row select{width:100%;background:var(--raised);border:1px solid var(--line2);color:var(--ink);border-radius:6px;padding:5px 7px;font:12px var(--font-ui)}
   .ef-row input[type=checkbox]{justify-self:start}
+  .ver-pop{position:absolute;left:50%;top:70px;transform:translateX(-50%);z-index:30;background:rgba(22,26,34,.98);
+    border:1px solid var(--escal);border-radius:12px;padding:12px 14px;width:360px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  .ver-pop input{width:100%;margin-top:8px;background:var(--raised);border:1px solid var(--line2);color:var(--ink);border-radius:7px;padding:7px 9px;font:13px var(--font-ui)}
+  .draft-bar{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:25;display:flex;gap:10px;align-items:center;
+    background:rgba(22,26,34,.98);border:1px solid var(--warn);border-radius:10px;padding:8px 12px;font-size:12.5px}
+  .ver-acts{margin-left:auto;display:flex;gap:4px;align-items:flex-start}
+  #versionsBody .vmsg a{color:var(--escal)}
+  #versionsBody .vnote{color:var(--ink)} #versionsBody .vsum{color:var(--faint);font-size:11.5px}
   .ef-row.full{grid-template-columns:1fr;gap:3px}
   .ef-row textarea{width:100%;background:var(--raised);border:1px solid var(--line2);color:var(--ink);border-radius:6px;padding:5px 7px;font:12px var(--font-mono);resize:vertical}
   .ef-sub{margin-top:12px;font-family:var(--font-mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--escal)}
@@ -278,7 +286,7 @@
 <header>
   <div class="brand">
     <span class="name">BPMNx<b>·</b>Bench</span>
-    <span class="sub">test harness · BPMNx 1.1</span>
+    <span class="sub">Bench 1.3 · BPMNx 1.1</span>
   </div>
   <select id="sampleSel" title="Built-in files">
     <option value="conformant">Demo: Loan review (BPMNx 1.1)</option>
@@ -320,6 +328,8 @@
     <div class="editbar" id="editBar">
       <button id="undoBtn" disabled>↶ Undo</button><button id="redoBtn" disabled>↷ Redo</button>
       <button id="rerouteBtn" disabled title="Let the router draw the selected arrow again">⤳ Re-route</button>
+      <button id="saveBtn" title="Save (Ctrl/Cmd+S): writes back to the opened file where the browser allows, else downloads">💾 Save</button>
+      <button id="versionBtn" title="Save as a new version (Ctrl/Cmd+Shift+S): name.vN.bpmn, kept in the Versions tab">＋ Version</button>
       <span class="tag" id="dirtyTag">saved</span>
       <button id="helpBtn" class="q" title="Palette (left): click a shape, then click the canvas.
 Drag an element to move it (Alt: no grid snap); Shift-click or Shift-drag to select several; arrow keys nudge.
@@ -367,12 +377,14 @@ Double-click or F2 renames. Del deletes. Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo.
       <button id="tabPolicy">Policy <span class="count" id="pCount">0</span></button>
       <button id="tabLayout">Layout <span class="count" id="yCount">0</span></button>
       <button id="tabLog">Run log <span class="count" id="lCount">0</span></button>
+      <button id="tabVersions">Versions <span class="count" id="rCount">0</span></button>
       <button id="minBtn" class="minbtn" title="Minimize panel" aria-label="Minimize panel">▾</button>
     </div>
     <div class="tabbody" id="validateBody"></div>
     <div class="tabbody" id="policyBody" style="display:none"></div>
     <div class="tabbody" id="layoutBody" style="display:none"></div>
     <div class="tabbody" id="logBody" style="display:none"></div>
+    <div class="tabbody" id="versionsBody" style="display:none"></div>
   </div>
 </main>
 
@@ -2863,7 +2875,7 @@ function allFlows(){ const m=STATE.model; return [...m.flowsById.values(), ...m.
 
 /* ---- commit / undo ---- */
 function setDirty(on){
-  ED.dirty=on;
+  ED.dirty=on; if(on) scheduleAutosave();
   document.title=(on?'● ':'')+'BPMNx Bench — '+(STATE.srcName||'model');
   updateEditBar();
 }
@@ -3634,6 +3646,151 @@ function renderScopeInspector(){
   body.appendChild(main); ins.appendChild(body);
 }
 
+/* ---- saving, versions, autosave (#12) ----
+   Store is the only place that knows where versions and drafts live. Today
+   that is IndexedDB in this browser; a signed-in cloud store can implement the
+   same five calls later without touching the editor. */
+const Store=(()=>{
+  let dbp=null, mem={versions:[], drafts:new Map()}, ok=true;
+  const open=()=>dbp||(dbp=new Promise((res)=>{
+    try{
+      const rq=indexedDB.open('bpmnx-bench',1);
+      rq.onupgradeneeded=()=>{ const db=rq.result;
+        const v=db.createObjectStore('versions',{keyPath:'id',autoIncrement:true}); v.createIndex('doc','doc');
+        db.createObjectStore('drafts',{keyPath:'doc'}); };
+      rq.onsuccess=()=>res(rq.result); rq.onerror=()=>{ ok=false; res(null); };
+    }catch(_){ ok=false; res(null); }
+  }));
+  const tx=async(store,mode,fn)=>{ const db=await open(); if(!db) return fn(null);
+    return new Promise((res,rej)=>{ const t=db.transaction(store,mode), s=t.objectStore(store); const r=fn(s);
+      t.oncomplete=()=>res(r&&r.result!==undefined?r.result:r); t.onerror=()=>rej(t.error); }); };
+  return {
+    get persistent(){ return ok; },
+    async listVersions(doc){ const db=await open(); if(!db) return mem.versions.filter(v=>v.doc===doc);
+      return new Promise(res=>{ const r=db.transaction('versions').objectStore('versions').index('doc').getAll(doc); r.onsuccess=()=>res(r.result.sort((a,b)=>a.n-b.n)); r.onerror=()=>res([]); }); },
+    async addVersion(rec){ const db=await open(); if(!db){ rec.id=mem.versions.length+1; mem.versions.push(rec); return rec; }
+      return tx('versions','readwrite',s=>s.add(rec)); },
+    async getDraft(doc){ const db=await open(); if(!db) return mem.drafts.get(doc)||null;
+      return new Promise(res=>{ const r=db.transaction('drafts').objectStore('drafts').get(doc); r.onsuccess=()=>res(r.result||null); r.onerror=()=>res(null); }); },
+    async putDraft(rec){ const db=await open(); if(!db){ mem.drafts.set(rec.doc,rec); return; } return tx('drafts','readwrite',s=>s.put(rec)); },
+    async dropDraft(doc){ const db=await open(); if(!db){ mem.drafts.delete(doc); return; } return tx('drafts','readwrite',s=>s.delete(doc)); },
+  };
+})();
+/* a document's identity across versions: its file name without .vN and extension */
+function docKey(){ return (STATE.srcName||'model').replace(/\s*\(.*\)\s*$/,'').replace(/\.(bpmn|xml|bpmnx)$/i,'').replace(/\.v\d+$/i,'').replace(/\.layout$/i,''); }
+function savedText(){ return xmlOf(docWithDI()); }
+async function writeFile(name, text, handle){
+  if(handle && handle.createWritable){ const w=await handle.createWritable(); await w.write(text); await w.close(); return 'file'; }
+  download(name, text, 'application/xml'); return 'download';
+}
+async function saveDoc(){
+  if(!STATE.model) return;
+  const text=savedText(), name=docKey()+(/\.v\d+$/i.test(baseName())?baseName().match(/\.v\d+$/i)[0]:'')+'.bpmn';
+  try{
+    const how=await writeFile(name, text, ED.fileHandle);
+    afterSave(text, how==='file'?`saved to ${ED.fileHandle.name}`:`downloaded ${name}`);
+  }catch(err){ logMsg('err','✕','save failed: '+err.message); renderLog(); }
+}
+async function saveVersion(note){
+  if(!STATE.model) return;
+  const key=docKey(), list=await Store.listVersions(key);
+  const prev=list[list.length-1];
+  const n=(prev?prev.n:0)+1, name=`${key}.v${n}.bpmn`, text=savedText();
+  const summary=changeSummary(prev?prev.text:ED.baseline, text);
+  await Store.addVersion({doc:key, n, name, note:note||'', ts:Date.now(), text, summary});
+  // a version is a new file: download it (the opened file, if any, is left as it was)
+  download(name, text, 'application/xml');
+  STATE.srcName=name; ED.fileHandle=null;
+  afterSave(text, `version ${n} saved and downloaded as ${name}${summary?' · '+summary:''}`);
+  renderVersions();
+}
+function afterSave(text, msg){
+  if(text!==STATE.srcText){ STATE.srcText=text; applyText(text); }
+  ED.baseline=text; setDirty(false); Store.dropDraft(docKey());
+  logMsg('sys','💾',msg); renderLog();
+}
+/* what changed between two documents, in a line */
+function changeSummary(a, b){
+  if(!a) return 'first version';
+  const A=parseModel(a), B=parseModel(b); if(!A.ok||!B.ok) return '';
+  const ids=m=>new Set([...m.nodesById.keys(),...m.flowsById.keys(),...m.messageFlows.map(f=>f.id),...m.lanesById.keys()]);
+  const ia=ids(A), ib=ids(B);
+  const added=[...ib].filter(x=>!ia.has(x)).length, removed=[...ia].filter(x=>!ib.has(x)).length;
+  let changed=0, moved=0, enh=0;
+  for(const [id,n] of B.nodesById){ const o=A.nodesById.get(id); if(!o) continue;
+    if(o.name!==n.name||o.local!==n.local) changed++;
+    if(JSON.stringify(o.enh)!==JSON.stringify(n.enh)) enh++;
+    const s1=A.diShapes.get(id), s2=B.diShapes.get(id); if(s1&&s2&&(s1.x!==s2.x||s1.y!==s2.y||s1.width!==s2.width||s1.height!==s2.height)) moved++; }
+  for(const [id,l] of B.lanesById){ const o=A.lanesById.get(id); if(o&&JSON.stringify(o.enh)!==JSON.stringify(l.enh)) enh++; }
+  for(const [id,f] of B.flowsById){ const o=A.flowsById.get(id); if(o&&(o.name!==f.name||o.sourceRef!==f.sourceRef||o.targetRef!==f.targetRef||o.condition!==f.condition)) changed++; }
+  const parts=[]; if(added) parts.push(`${added} added`); if(removed) parts.push(`${removed} removed`); if(changed) parts.push(`${changed} changed`);
+  if(enh) parts.push(`${enh} guardrail${enh>1?'s':''} edited`); if(moved) parts.push(`${moved} moved`);
+  return parts.join(', ')||'layout only';
+}
+/* the save-as-version popover */
+function askVersionNote(){
+  const old=$('#verPop'); if(old){ old.remove(); return; }
+  const pop=el('div','ver-pop'); pop.id='verPop';
+  pop.innerHTML='<div class="eyebrow">save as new version</div>';
+  const i=el('input'); i.placeholder='What changed? (optional)'; pop.appendChild(i);
+  const row=el('div','insp-actions'); const ok=el('button','btn'); ok.textContent='Save version'; const no=el('button','btn ghost'); no.textContent='Cancel';
+  row.appendChild(ok); row.appendChild(no); pop.appendChild(row);
+  const go=()=>{ pop.remove(); saveVersion(i.value.trim()); };
+  ok.onclick=go; no.onclick=()=>pop.remove();
+  i.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Enter') go(); if(e.key==='Escape') pop.remove(); });
+  $('#canvasWrap').appendChild(pop); i.focus();
+}
+async function renderVersions(){
+  const body=$('#versionsBody'); if(!body) return;
+  const key=docKey(), list=STATE.model?await Store.listVersions(key):[];
+  $('#rCount').textContent=list.length;
+  body.textContent='';
+  const head=el('div','vrow'); head.innerHTML=`<div class="vmsg"><b></b> · versions are kept in this browser${Store.persistent?'':' for this session only (storage unavailable)'}. <a href="#" id="verSaveLink">Save a new version</a></div>`;
+  head.querySelector('b').textContent=key; body.appendChild(head);
+  head.querySelector('#verSaveLink').addEventListener('click',e=>{ e.preventDefault(); askVersionNote(); });
+  for(const v of [...list].reverse()){
+    const r=el('div','vrow');
+    const when=new Date(v.ts).toLocaleString();
+    r.innerHTML=`<div class="sev ok">v${v.n}</div><div class="vmsg"><span class="code"></span><span class="vnote"></span><br><span class="vsum"></span></div>`;
+    r.querySelector('.code').textContent=when; r.querySelector('.vnote').textContent=v.note?' '+v.note:'';
+    r.querySelector('.vsum').textContent=v.summary||'';
+    const acts=el('div','ver-acts');
+    const re=el('button','btn ghost mini'); re.textContent='Restore'; re.title='Load this version into the editor (undoable)'; re.onclick=()=>restoreVersion(v);
+    const dl=el('button','btn ghost mini'); dl.textContent='Download'; dl.onclick=()=>download(v.name, v.text, 'application/xml');
+    acts.appendChild(re); acts.appendChild(dl); r.appendChild(acts); body.appendChild(r);
+  }
+}
+function restoreVersion(v){
+  const before=STATE.srcText;
+  if(!applyText(v.text)) return;
+  ED.undo.push({text:before,label:`restore version ${v.n}`}); ED.redo=[];
+  setDirty(v.text!==ED.baseline); logMsg('sys','↺',`restored version ${v.n}${v.note?' ('+v.note+')':''}`); renderLog();
+}
+/* autosave: the working copy goes to the store a moment after each change */
+let autosaveTimer=null;
+function scheduleAutosave(){
+  clearTimeout(autosaveTimer);
+  autosaveTimer=setTimeout(()=>{ if(ED.dirty&&STATE.model) Store.putDraft({doc:docKey(), name:STATE.srcName, text:STATE.srcText, ts:Date.now()}); }, 1200);
+}
+async function offerDraft(){
+  const key=docKey(), d=await Store.getDraft(key); const old=$('#draftBar'); if(old) old.remove();
+  if(!d || d.text===STATE.srcText) return;
+  const bar=el('div','draft-bar'); bar.id='draftBar';
+  const t=el('span'); t.textContent=`Unsaved edits to ${key} from ${new Date(d.ts).toLocaleString()} were kept.`; bar.appendChild(t);
+  const r=el('button','btn'); r.textContent='Restore'; const x=el('button','btn ghost'); x.textContent='Discard';
+  r.onclick=()=>{ bar.remove(); const before=STATE.srcText; if(applyText(d.text)){ ED.undo.push({text:before,label:'restore draft'}); if(!ED.on) setEditMode(true); setDirty(true); logMsg('sys','↺','restored unsaved draft'); renderLog(); } };
+  x.onclick=()=>{ bar.remove(); Store.dropDraft(key); };
+  bar.appendChild(r); bar.appendChild(x); $('#canvasWrap').appendChild(bar);
+}
+async function openWithPicker(){
+  if(!window.showOpenFilePicker){ $('#fileInput').click(); return; }
+  try{
+    const [h]=await window.showOpenFilePicker({types:[{description:'BPMN',accept:{'application/xml':['.bpmn','.xml','.bpmnx']}}]});
+    const f=await h.getFile(), text=await f.text();
+    if(loadModel(text,f.name)!==false) ED.fileHandle=h;
+  }catch(err){ if(err.name!=='AbortError'){ logMsg('err','✕','open failed: '+err.message); renderLog(); } }
+}
+
 /* ---- drawing the edit affordances ---- */
 function drawEditOverlay(root){
   const d=STATE.diag, ov=svgNode('g',{id:'editOverlay'});
@@ -3829,7 +3986,7 @@ function edKey(e){
 }
 
 function loadModel(xmlText, srcName){
-  if(ED.dirty && !confirm('Discard unsaved changes to '+(STATE.srcName||'this model')+'?')) return false;
+  if(ED.dirty){ if(!confirm('Discard unsaved changes to '+(STATE.srcName||'this model')+'?')) return false; Store.dropDraft(docKey()); }
   if(ED.on) setEditMode(false);
   pauseRun();
   const m=parseModel(xmlText);
@@ -3843,7 +4000,7 @@ function loadModel(xmlText, srcName){
     return;
   }
   STATE.model=m; STATE.srcText=xmlText; STATE.srcName=srcName||'model';
-  resetEditor();
+  resetEditor(); ED.fileHandle=null; ED.baseline=xmlText;
   STATE.diag=computeLayout(m);
   STATE.validation=validate(m);
   STATE.selectedId=null; STATE.log=[];
@@ -3859,6 +4016,7 @@ function loadModel(xmlText, srcName){
   // inspector: auto-select first enhanced element
   const firstEnh=[...m.nodesById.values()].find(n=>n.enh);
   if(firstEnh) select(firstEnh.id); else renderInspector();
+  renderVersions(); offerDraft();
 }
 
 function wire(){
@@ -3869,7 +4027,7 @@ function wire(){
     const s=samples[e.target.value]; if(s) loadModel(s, e.target.selectedOptions[0].textContent);
   });
   // file open
-  $('#loadBtn').addEventListener('click',()=>$('#fileInput').click());
+  $('#loadBtn').addEventListener('click',openWithPicker);
   $('#fileInput').addEventListener('change',e=>{
     const f=e.target.files[0]; if(!f) return;
     const rd=new FileReader(); rd.onload=()=>loadModel(rd.result, f.name); rd.readAsText(f);
@@ -3899,6 +4057,7 @@ function wire(){
   $('#tabLog').addEventListener('click',()=>{ expandPanel(); switchTab('log'); });
   $('#tabPolicy').addEventListener('click',()=>{ expandPanel(); switchTab('policy'); });
   $('#tabLayout').addEventListener('click',()=>{ expandPanel(); switchTab('layout'); });
+  $('#tabVersions').addEventListener('click',()=>{ expandPanel(); switchTab('versions'); renderVersions(); });
   $('#toolsSel').addEventListener('change',e=>{ const v=e.target.value; e.target.value=''; if(v) runTool(v); });
   // minimize / restore the bottom panel to give the diagram more room
   $('#minBtn').addEventListener('click',()=>{
@@ -3913,6 +4072,8 @@ function wire(){
   buildPalette();
   $('#undoBtn').addEventListener('click',undo);
   $('#redoBtn').addEventListener('click',redo);
+  $('#saveBtn').addEventListener('click',saveDoc);
+  $('#versionBtn').addEventListener('click',askVersionNote);
   $('#rerouteBtn').addEventListener('click',()=>{ if(STATE.selectedEdge) rerouteEdge(STATE.selectedEdge); });
   window.addEventListener('beforeunload',e=>{ if(ED.dirty){ e.preventDefault(); e.returnValue=''; } });
   // canvas deselect + pan/zoom
@@ -3981,6 +4142,7 @@ function wire(){
 
   // keyboard
   document.addEventListener('keydown',e=>{
+    if((e.ctrlKey||e.metaKey) && (e.key==='s'||e.key==='S')){ e.preventDefault(); if(document.activeElement&&document.activeElement.blur) document.activeElement.blur(); e.shiftKey?askVersionNote():saveDoc(); return; }
     if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT'||e.target.tagName==='TEXTAREA') return;
     if(edKey(e)) return;
     if(e.key==='e'&&!e.ctrlKey&&!e.metaKey){ setEditMode(!ED.on); return; }
@@ -3999,7 +4161,7 @@ function wire(){
   loadModel(samples['conformant'],'Loan review (BPMNx 1.1)');
 }
 function switchTab(which){
-  const T={validate:'Validate',policy:'Policy',layout:'Layout',log:'Log'};
+  const T={validate:'Validate',policy:'Policy',layout:'Layout',log:'Log',versions:'Versions'};
   for(const k in T){ $('#tab'+T[k]).classList.toggle('on',k===which); $('#'+k+'Body').style.display=k===which?'':'none'; }
   if(which==='log') renderLog();
 }

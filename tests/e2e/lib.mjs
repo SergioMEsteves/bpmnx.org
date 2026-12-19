@@ -8,12 +8,15 @@ export const benchUrl = pathToFileURL(join(root, 'bench', 'index.html')).href;
 
 export async function openBench(viewport = { width: 1500, height: 900 }) {
   const browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
-  const page = await browser.newPage({ viewport });
+  const context = await browser.newContext({ viewport, acceptDownloads: true });
+  const page = await context.newPage();
+  const downloads = [];
+  page.on('download', d => downloads.push(d));
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('dialog', d => d.accept());
   await page.goto(benchUrl);
-  return { browser, page, errors };
+  return { browser, page, errors, downloads };
 }
 export async function load(page, rel) {
   // the file is read asynchronously: wait until this file, not the previous one, is loaded

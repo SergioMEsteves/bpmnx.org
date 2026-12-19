@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { openBench, load, checker, root } from './lib.mjs';
 
-const { browser, page, errors } = await openBench();
+const { browser, page, errors, downloads } = await openBench();
 const C = checker();
 const box = id => page.evaluate(id => ({ ...STATE.diag.boxes.get(id) }), id);
 const centerOf = sel => page.evaluate(sel => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, sel);
@@ -141,6 +141,33 @@ await page.mouse.click(laneSpot.x, laneSpot.y);
 C.check(await page.evaluate(() => STATE.selectedScope && STATE.selectedScope.id === 'Lane_AI'), 'clicking a lane band selects the lane');
 await fill('Tools denied', 'email.send\nbilling\nsms.send: no texting');
 C.check(await page.evaluate(() => effectivePolicy(STATE.model, STATE.model.nodesById.get('Task_Draft')).toolDeny.some(t => t.ref === 'sms.send')), 'a lane deny added in the form is inherited by its elements');
+
+// ---- save, versions, autosave (#12) ----
+await page.waitForTimeout(1400);                                  // autosave settles
+C.check(!!(await page.evaluate(() => Store.getDraft(docKey()))), 'edits are autosaved as a draft');
+await page.keyboard.press('Control+s');
+await page.waitForFunction(() => !ED.dirty);
+const saved = downloads[downloads.length - 1];
+C.check(saved && saved.suggestedFilename() === '02b-lane-inheritance-clean.bpmn', 'Ctrl+S saves (downloads where the browser cannot write back)');
+C.check(!(await page.evaluate(() => Store.getDraft(docKey()))), 'saving clears the draft');
+const savedText = await page.evaluate(() => STATE.srcText);
+C.check(/exporter="BPMNx Bench"/.test(savedText) && /exporterVersion="1.3"/.test(savedText), 'saved file names its exporter');
+await page.evaluate(() => rename('Task_Draft', 'Draft the summary'));
+await page.keyboard.press('Control+Shift+s');
+await page.fill('#verPop input', 'renamed draft step'); await page.keyboard.press('Enter');
+await page.waitForFunction(() => STATE.srcName.endsWith('.v1.bpmn') && !ED.dirty);
+await page.evaluate(() => moveNodes(['Task_Classify'], 0, 20));
+await page.click('#versionBtn'); await page.fill('#verPop input', 'moved classify'); await page.click('#verPop button:has-text("Save version")');
+await page.waitForFunction(() => STATE.srcName.endsWith('.v2.bpmn'));
+await page.click('#tabVersions');
+await page.waitForFunction(() => document.querySelectorAll('#versionsBody .vrow').length === 3);
+const rows = await page.evaluate(() => [...document.querySelectorAll('#versionsBody .vrow')].slice(1).map(r => r.textContent));
+C.check(/v2/i.test(rows[0]) && /moved classify/.test(rows[0]) && /1 moved/.test(rows[0]) && /renamed draft step/.test(rows[1]) && /1 changed/.test(rows[1]),
+  'Versions tab lists v2 and v1 with notes and change summaries');
+C.check(downloads.map(d => d.suggestedFilename()).join(',').includes('02b-lane-inheritance-clean.v2.bpmn'), 'a new version is written as name.vN.bpmn');
+await page.click('#versionsBody .vrow:last-child button:has-text("Restore")');
+C.check(await page.evaluate(() => ED.undo[ED.undo.length - 1].label === 'restore version 1' && STATE.diag.boxes.get('Task_Classify').y !== undefined), 'restoring a version is an undoable edit');
+await page.keyboard.press('Control+z');
 
 // ---- the edited document is still valid BPMN + BPMNx ----
 const edited = await page.evaluate(() => STATE.srcText);

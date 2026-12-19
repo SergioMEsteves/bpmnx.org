@@ -58,6 +58,39 @@ Or skip the scripts: open `bench/index.html` and drag a file in. The Bench does 
 
 The Python tools stay for CI and batch use.
 
+### Editing (Bench 1.3)
+
+Press **✎ Edit** (or `E`). The first edit writes the layout the Bench draws
+into BPMNDI, so every shape has a fixed place; from then on the file is drawn
+exactly as stored. Every change re-validates and re-resolves the policy, so
+the Conformance and Policy tabs follow along.
+
+| To | Do |
+|---|---|
+| Move | drag an element (centre snaps to a 10px grid, hold Alt for free placement); arrow keys nudge, Shift ×5 |
+| Select several | Shift-click, or Shift-drag a box on empty canvas |
+| Resize | corner handles on tasks and sub-processes; drag a lane's or pool's bottom edge, or a pool's right edge |
+| Change lane | drop the element in the other lane (updates `flowNodeRef`, so lane guardrails follow) |
+| Add | pick a shape in the palette, click the canvas |
+| Connect | drag the ● beside a selected element onto another element (sequence flow, or message flow across pools), or into empty space to append a task |
+| Reshape an arrow | select it, drag a segment; drag an end onto another element to reconnect; double-click a segment to remove a bend; *Re-route* hands it back to the router |
+| Rename | double-click, F2 or Enter; or the inspector's *edit* block |
+| Change type / trigger / condition / default branch, add boundary events | inspector, *edit* block |
+| Edit guardrails | inspector, *BPMNx enhancement* block: AI or Program, agent, envelope, tools, constraints, reviews, escalations, properties. Click a lane or pool band to edit its enhancement |
+| Delete | Del or Backspace (takes boundary events, arrows and references with it) |
+| Undo / redo | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z (or Y) |
+| Save | Ctrl/Cmd+S or 💾: writes back to the file when it was opened with *Open file…* in a Chromium browser, otherwise downloads it |
+| Save a version | Ctrl/Cmd+Shift+S or *＋ Version*: downloads `name.vN.bpmn` and lists it in the **Versions** tab with your note and a change summary; *Restore* loads any version back (undoable) |
+
+Unsaved work is autosaved in the browser; reopening the same file offers to
+restore it. Versions and drafts stay in this browser (IndexedDB) and are not
+uploaded anywhere.
+
+Saved files are plain BPMN 2.0 + BPMNx 1.1 with BPMNDI for every shape and
+arrow (`exporter="BPMNx Bench" exporterVersion="1.3"`). Arrows you routed by
+hand carry `bench:route="manual"` (namespace `http://bpmnx.org/schema/bench`)
+on their `BPMNEdge`, which other tools ignore.
+
 ## Develop
 
 ```bash
@@ -65,11 +98,15 @@ pip install -r requirements.txt pytest
 (cd tests && npm ci)
 pytest -q tests          # fixtures + expected diagnostics
 node tests/parity.mjs    # Bench and Python must agree on every file
+(cd tests && npx playwright install chromium)
+node tests/e2e/token-animation.mjs   # simulation token follows its arrows
+node tests/e2e/editor.mjs            # editor, saving and versions, end to end
 ```
 
 The Bench is authoritative. A rule change goes into the Bench's engine region
 (between `@engine:begin` and `@engine:end`) first, then into
-`tools/bpmnx_core.py`; CI fails until both agree.
+`tools/bpmnx_core.py`; CI fails until both agree. The editor lives outside the
+engine region: it changes the XML and lets the engine read it again.
 
 ## License
 
