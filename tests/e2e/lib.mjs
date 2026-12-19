@@ -1,6 +1,6 @@
 // Shared helpers for the Bench E2E scripts.
 import { chromium } from 'playwright';
-import { dirname, join } from 'node:path';
+import { dirname, join, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -16,8 +16,10 @@ export async function openBench(viewport = { width: 1500, height: 900 }) {
   return { browser, page, errors };
 }
 export async function load(page, rel) {
+  // the file is read asynchronously: wait until this file, not the previous one, is loaded
+  await page.evaluate(() => { STATE.srcName = null; });
   await page.setInputFiles('input[type=file]', join(root, rel));
-  await page.waitForFunction(() => STATE.model && STATE.diag);
+  await page.waitForFunction(name => STATE.srcName === name && STATE.model && STATE.diag, basename(rel));
 }
 export function checker() {
   let failed = 0;
