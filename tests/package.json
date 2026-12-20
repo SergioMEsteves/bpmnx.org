@@ -2,6 +2,11 @@
   "name": "bpmnx-tests",
   "private": true,
   "type": "module",
-  "scripts": { "parity": "node parity.mjs" },
-  "devDependencies": { "@xmldom/xmldom": "^0.9.12" }
+  "scripts": {
+    "parity": "node parity.mjs"
+  },
+  "devDependencies": {
+    "@xmldom/xmldom": "^0.9.12",
+    "playwright": "^1.63.0"
+  }
 }

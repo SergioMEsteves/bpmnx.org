@@ -19,5 +19,13 @@ jobs:
       - name: Bench <-> Python parity
         run: node tests/parity.mjs
         env: { PYTHON: python }
+      - name: Install Chromium for Bench E2E
+        run: npx playwright install --with-deps chromium
+        working-directory: tests
+      - name: Bench E2E (token animation)
+        run: node tests/e2e/token-animation.mjs
+      - name: Bench E2E (editor)
+        run: node tests/e2e/editor.mjs
+        env: { PYTHON: python }
       - name: Examples conform (02 is the intentional failure)
         run: python tools/validate_bpmnx.py --strict examples/01-*.bpmn examples/02b-*.bpmn examples/03-*.bpmn

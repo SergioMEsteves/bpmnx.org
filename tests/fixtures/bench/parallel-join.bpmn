@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+    xmlns:bpmnx="http://bpmnx.org/schema/1.1/bpmnx"
+    id="Defs_Parallel" targetNamespace="http://bpmnx.org/fixtures">
+  <!-- Bench fixture: a parallel fork and join with branches of different
+       lengths, for the token animation test. No DI, so the Bench lays it out. -->
+  <bpmn:process id="P_Parallel" isExecutable="false">
+    <bpmn:startEvent id="Start" name="Order in"><bpmn:outgoing>F0</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:parallelGateway id="Fork"><bpmn:incoming>F0</bpmn:incoming><bpmn:outgoing>Fa</bpmn:outgoing><bpmn:outgoing>Fb</bpmn:outgoing></bpmn:parallelGateway>
+    <bpmn:userTask id="Pick" name="Pick items"><bpmn:incoming>Fa</bpmn:incoming><bpmn:outgoing>Fa2</bpmn:outgoing></bpmn:userTask>
+    <bpmn:serviceTask id="Bill" name="Bill customer"><bpmn:incoming>Fb</bpmn:incoming><bpmn:outgoing>Fb2</bpmn:outgoing></bpmn:serviceTask>
+    <bpmn:serviceTask id="Receipt" name="Send receipt"><bpmn:incoming>Fb2</bpmn:incoming><bpmn:outgoing>Fb3</bpmn:outgoing></bpmn:serviceTask>
+    <bpmn:parallelGateway id="Join"><bpmn:incoming>Fa2</bpmn:incoming><bpmn:incoming>Fb3</bpmn:incoming><bpmn:outgoing>F9</bpmn:outgoing></bpmn:parallelGateway>
+    <bpmn:endEvent id="End" name="Shipped"><bpmn:incoming>F9</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="F0" sourceRef="Start" targetRef="Fork"/>
+    <bpmn:sequenceFlow id="Fa" sourceRef="Fork" targetRef="Pick"/>
+    <bpmn:sequenceFlow id="Fb" sourceRef="Fork" targetRef="Bill"/>
+    <bpmn:sequenceFlow id="Fa2" sourceRef="Pick" targetRef="Join"/>
+    <bpmn:sequenceFlow id="Fb2" sourceRef="Bill" targetRef="Receipt"/>
+    <bpmn:sequenceFlow id="Fb3" sourceRef="Receipt" targetRef="Join"/>
+    <bpmn:sequenceFlow id="F9" sourceRef="Join" targetRef="End"/>
+  </bpmn:process>
+</bpmn:definitions>
