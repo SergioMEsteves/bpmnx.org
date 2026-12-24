@@ -333,10 +333,19 @@ def parse_model(source) -> Model:
             cur = m.lanes.get(n['laneId']) if n['laneId'] else None
             if cur is None or lane['depth'] >= cur['depth']:
                 n['laneId'] = lane['id']
+    # a repeated id can make a sub-process its own ancestor; cut the loop so walks up parentId end
+    for n in m.nodes.values():
+        seen, p = {n['id']}, n
+        while p['parentId'] and p['parentId'] in m.nodes:
+            if p['parentId'] in seen:
+                p['parentId'] = None
+                break
+            seen.add(p['parentId'])
+            p = m.nodes[p['parentId']]
     # a sub-process's children sit in the sub-process's lane unless a lane names them
     for n in m.nodes.values():
         p = n
-        while not n['laneId'] and p.get('parentId') in m.nodes:
+        while not n['laneId'] and p['parentId'] and p['parentId'] in m.nodes:
             p = m.nodes[p['parentId']]
             n['laneId'] = p['laneId']
     for n in m.nodes.values():
