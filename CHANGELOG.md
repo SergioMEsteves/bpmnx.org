@@ -65,6 +65,8 @@ Tracked in the [v1.3 milestone](https://github.com/SergioMEsteves/bpmnx.org/mile
   the open model and change it as undoable steps through `window.BPMNxBench`
   (`bench/EXTENSIONS.md`). Without an extension nothing changes.
 - **Bench, fixes:** the speed selector had no effect (every speed ran at 0.5×).
+- **Engine, fix:** a sub-process containing a sub-process with the same id froze the
+  Bench and hung the validator. Both now finish reading the file.
 - **Tests:** Playwright E2E for the token animation and the editor, saving
   and versions (`tests/e2e/`), run in CI; every edited file is re-checked with
   `tools/validate_bpmnx.py --strict`. New fixture

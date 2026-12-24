@@ -75,6 +75,9 @@ const cp2 = await page.evaluate(() => Store.listVersions(docKey()).then(v => v.m
 C.check(cp.n === 1 && cp2.join() === 'before rewrite', 'checkpoint adds a version with its note');
 C.check(downloads.length === 0 && await page.evaluate(() => ED.dirty), 'without a download, and the document stays unsaved');
 
+const loop = await page.evaluate(xml => BPMNxBench.apply(xml, 'repeated id'), readFileSync(join(root, 'tests/fixtures/rules/repeated-id-nesting.bpmn'), 'utf8'));
+C.check(loop.ok, 'a sub-process nested in its own id does not hang the page');
+
 await page.evaluate(() => panel.remove());
 C.check(await page.isVisible('#inspector') && !await page.isVisible('#sideTabs'), 'removing the last panel restores the side column');
 C.check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join('; ') : ''));

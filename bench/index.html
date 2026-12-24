@@ -642,6 +642,14 @@ function parseModel(xmlText){
     lane.flowNodeRefs.forEach(ref=>{ const n=model.nodesById.get(ref); if(!n) return;
       const cur=n.laneId?model.lanesById.get(n.laneId):null;
       if(!cur || lane.depth>=cur.depth) n.laneId=lane.id; });
+  // a repeated id can make a sub-process its own ancestor; cut the loop so walks up parentId end
+  for(const n of model.nodesById.values()){
+    const seen=new Set([n.id]);
+    for(let p=n; p.parentId && model.nodesById.has(p.parentId); p=model.nodesById.get(p.parentId)){
+      if(seen.has(p.parentId)){ p.parentId=null; break; }
+      seen.add(p.parentId);
+    }
+  }
   // a sub-process's children sit in the sub-process's lane unless a lane names them
   for(const n of model.nodesById.values()){
     let p=n; while(!n.laneId && p.parentId && model.nodesById.has(p.parentId)){ p=model.nodesById.get(p.parentId); n.laneId=p.laneId; }

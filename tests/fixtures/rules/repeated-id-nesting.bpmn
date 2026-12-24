@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- expect: W-NO-BPMNX -->
+<!-- Not valid BPMN: a sub-process and its child share an id. Both engines must finish reading it. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Defs_RepeatedId" targetNamespace="http://bpmnx.org/tests">
+  <bpmn:process id="P" isExecutable="false">
+    <bpmn:laneSet id="LS"><bpmn:lane id="L1"/></bpmn:laneSet>
+    <bpmn:subProcess id="Sub">
+      <bpmn:task id="Inner"/>
+      <bpmn:task name="No id"/>
+      <bpmn:subProcess id="Sub"/>
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>
