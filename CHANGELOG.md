@@ -61,6 +61,9 @@ Tracked in the [v1.3 milestone](https://github.com/SergioMEsteves/bpmnx.org/mile
     another arrow to merge into it (or split from it) without a gateway; the
     connect handle can merge into an arrow too; a lane-less pool grows to fit
     new elements.
+- **Bench, extension API:** a script on the same page can add a side panel, follow
+  the open model and change it as undoable steps through `window.BPMNxBench`
+  (`bench/EXTENSIONS.md`). Without an extension nothing changes.
 - **Bench, fixes:** the speed selector had no effect (every speed ran at 0.5×).
 - **Tests:** Playwright E2E for the token animation and the editor, saving
   and versions (`tests/e2e/`), run in CI; every edited file is re-checked with

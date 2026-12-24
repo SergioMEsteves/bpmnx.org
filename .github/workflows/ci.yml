@@ -27,5 +27,7 @@ jobs:
       - name: Bench E2E (editor)
         run: node tests/e2e/editor.mjs
         env: { PYTHON: python }
+      - name: Bench E2E (extension API)
+        run: node tests/e2e/extensions.mjs
       - name: Examples conform (02 is the intentional failure)
         run: python tools/validate_bpmnx.py --strict examples/01-*.bpmn examples/02b-*.bpmn examples/03-*.bpmn

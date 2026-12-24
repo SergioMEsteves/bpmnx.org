@@ -56,7 +56,8 @@ Or skip the scripts: open `bench/index.html` and drag a file in. The Bench does 
 | **Tools ▾ › Migrate BPMNx 1.0 → 1.1** | `migrate_1_0_to_1_1.py` |
 | **Tools ▾ › Step one-pager(s)**, or *Step one-pager* in the inspector | per-step brief: what, who, actions, inputs, outputs, AI guardrails, one Letter page per step; print to PDF |
 
-The Python tools stay for CI and batch use.
+The Python tools stay for CI and batch use. To add a panel to the Bench from your own script, see
+[`bench/EXTENSIONS.md`](bench/EXTENSIONS.md).
 
 ### Editing (Bench 1.3)
 

@@ -193,7 +193,17 @@
   .legend h4{cursor:pointer}
   .legend.min .row{display:none} .legend.min h4{margin:0}
   main.side-min{grid-template-columns:1fr 0}
-  main.side-min .inspector{display:none}
+  main.side-min .inspector,main.side-min .side-tabs,main.side-min .ext-panel{display:none}
+  /* extension panels share the side column with the inspector; the tab strip exists only when one is registered */
+  .side-tabs{grid-row:1 / span 2;grid-column:2;align-self:start;height:34px;z-index:3;display:flex;gap:2px;
+    padding:0 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .side-tabs[hidden],.ext-panel[hidden]{display:none}
+  .side-tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);
+    font:500 12px var(--font-mono);padding:0 10px;cursor:pointer}
+  .side-tabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+  .ext-panel{grid-row:1 / span 2;grid-column:2;margin-top:34px;min-height:0;overflow:auto;background:var(--panel)}
+  main.has-ext .inspector{margin-top:34px}
+  main.ext-on .inspector{display:none}
   section.block > .eyebrow{display:block;margin-bottom:9px}
 
   /* scope-chain resolver — the signature element */
@@ -285,7 +295,7 @@
   .drop.show{display:flex}
   .drop span{font-family:var(--font-mono);color:var(--accent);font-size:15px}
   @media (max-width:920px){ main{grid-template-columns:1fr;grid-template-rows:1fr 280px 200px}
-    .inspector{grid-row:2;grid-column:1} .bottom{grid-row:3} .legend{display:none} }
+    .inspector,.side-tabs,.ext-panel{grid-row:2;grid-column:1} .bottom{grid-row:3} .legend{display:none} }
   @media (prefers-reduced-motion: reduce){ *{transition:none!important} }
 </style>
 </head>
@@ -386,6 +396,7 @@
       appear here.
     </div>
   </aside>
+  <div class="side-tabs" id="sideTabs" role="tablist" hidden></div>
 
   <div class="bottom">
     <div class="tabs">
@@ -2130,6 +2141,7 @@ function selectEdge(id){
 function clearSelection(){ STATE.selectedId=null; STATE.selectedEdge=null; STATE.selectedScope=null; renderDiagram(); renderInspector(); }
 
 function renderInspector(){
+  Ext.emit('select');
   const ins=$('#inspector'), empty=$('#inspEmpty');
   // remove previous body
   const old=$('#inspBody'); if(old) old.remove();
@@ -2853,6 +2865,53 @@ function runTool(t){
    Validate, Policy and Layout tabs follow every change. Undo/redo keeps whole
    document snapshots.
    =================================================================== */
+/* Listeners and side panels for window.BPMNxBench (the API itself is at the end of the script) */
+const Ext=(()=>{
+  const subs={load:new Set(),change:new Set(),select:new Set()}, queued=new Set(), panels=new Map();
+  let done, lastSel; const whenReady=new Promise(r=>{ done=r; });
+  // listeners run after the current operation has finished, once per event name
+  function emit(type){
+    if(!subs[type].size||queued.has(type)) return;
+    queued.add(type);
+    queueMicrotask(()=>{ queued.delete(type);
+      const state=window.BPMNxBench.getState();
+      if(type==='select'){ const k=JSON.stringify(state.selection); if(k===lastSel) return; lastSel=k; }
+      for(const fn of [...subs[type]]) try{ fn(state); }catch(err){ console.error(err); } });
+  }
+  function on(type,fn){
+    if(!subs[type]) throw new Error('unknown event "'+type+'" (load, change, select)');
+    subs[type].add(fn); return ()=>subs[type].delete(fn);
+  }
+  function show(id){   // null = the inspector
+    const main=document.querySelector('main');
+    main.classList.toggle('ext-on',id!==null);
+    for(const [k,p] of panels){ p.el.hidden=k!==id; }
+    for(const b of $('#sideTabs').children){ const on=(b.dataset.panel??null)===id; b.classList.toggle('on',on); b.setAttribute('aria-selected',String(on)); }
+    if(id!==null && main.classList.contains('side-min')) setSidePanel(true);
+  }
+  function tab(title,id){
+    const b=el('button'); b.textContent=title; b.setAttribute('role','tab'); if(id!==null) b.dataset.panel=id;
+    b.addEventListener('click',()=>show(id)); $('#sideTabs').appendChild(b); return b;
+  }
+  function addPanel({id,title,mount}){
+    if(!id||!title) throw new Error('a panel needs an id and a title');
+    if(panels.has(id)) throw new Error('panel "'+id+'" already exists');
+    const main=document.querySelector('main'), strip=$('#sideTabs');
+    if(!panels.size){ tab('Inspector',null); strip.hidden=false; main.classList.add('has-ext'); }
+    const box=el('div','ext-panel'); box.hidden=true; box.setAttribute('role','tabpanel'); box.setAttribute('aria-label',title);
+    strip.after(box);
+    const t=tab(title,id); panels.set(id,{el:box});
+    if(panels.size===1) show(null);
+    if(mount) mount(box);
+    return { el:box, show:()=>{ if(panels.has(id)) show(id); }, remove(){
+      if(!panels.delete(id)) return;
+      if(!box.hidden) show(null);
+      box.remove(); t.remove();
+      if(!panels.size){ strip.textContent=''; strip.hidden=true; main.classList.remove('has-ext'); }
+    } };
+  }
+  return {emit,on,addPanel,whenReady,ready:()=>done()};
+})();
 const BENCH_NS='http://bpmnx.org/schema/bench';   // editor bookkeeping on DI only (hand-routed arrows)
 const BENCH_VERSION='1.3';
 const ED={on:false, undo:[], redo:[], dirty:false, drag:null, armed:null, sel:new Set(), GRID:10, MAXUNDO:200};
@@ -2908,6 +2967,7 @@ function applyText(text){
   STATE.tokens=STATE.tokens.filter(t=>m.nodesById.has(t.at)); STATE.tokens.forEach(t=>{delete t.via; delete t.from;});
   STATE.tokAnim.clear(); STATE.tokGhosts=[];
   renderDiagram(); renderValidation(); renderPolicyPanel(); renderLayoutPanel(); renderInspector();
+  Ext.emit('change');
   return true;
 }
 /* run mutate(doc, di) on a copy of the document; keep the result if it changed */
@@ -3694,13 +3754,18 @@ async function saveDoc(){
     afterSave(text, how==='file'?`saved to ${ED.fileHandle.name}`:`downloaded ${name}`);
   }catch(err){ logMsg('err','✕','save failed: '+err.message); renderLog(); }
 }
+/* put the working copy in the version history as the next version */
+async function recordVersion(note){
+  const key=docKey(), text=savedText(), baseline=ED.baseline, list=await Store.listVersions(key);
+  const prev=list[list.length-1];
+  const n=(prev?prev.n:0)+1, name=`${key}.v${n}.bpmn`;
+  const summary=changeSummary(prev?prev.text:baseline, text);
+  await Store.addVersion({doc:key, n, name, note:note||'', ts:Date.now(), text, summary});
+  return {n, name, text, summary};
+}
 async function saveVersion(note){
   if(!STATE.model) return;
-  const key=docKey(), list=await Store.listVersions(key);
-  const prev=list[list.length-1];
-  const n=(prev?prev.n:0)+1, name=`${key}.v${n}.bpmn`, text=savedText();
-  const summary=changeSummary(prev?prev.text:ED.baseline, text);
-  await Store.addVersion({doc:key, n, name, note:note||'', ts:Date.now(), text, summary});
+  const {n,name,text,summary}=await recordVersion(note);
   // a version is a new file: download it (the opened file, if any, is left as it was)
   download(name, text, 'application/xml');
   STATE.srcName=name; ED.fileHandle=null;
@@ -4283,6 +4348,7 @@ function loadModel(xmlText, srcName){
     const body=$('#validateBody'); body.textContent='';
     const row=el('div','vrow'); row.innerHTML=`<div class="sev error">error</div><div class="vmsg"><span class="code">PARSE</span>${esc(m.parseError||'could not parse XML')}</div>`;
     body.appendChild(row);
+    Ext.emit('load');
     return;
   }
   STATE.model=m; STATE.srcText=xmlText; STATE.srcName=srcName||'model';
@@ -4303,6 +4369,7 @@ function loadModel(xmlText, srcName){
   const firstEnh=[...m.nodesById.values()].find(n=>n.enh);
   if(firstEnh) select(firstEnh.id); else renderInspector();
   renderVersions(); offerDraft();
+  Ext.emit('load');
 }
 
 function wire(){
@@ -4432,6 +4499,7 @@ function wire(){
   document.addEventListener('keydown',e=>{
     if((e.ctrlKey||e.metaKey) && (e.key==='s'||e.key==='S')){ e.preventDefault(); if(document.activeElement&&document.activeElement.blur) document.activeElement.blur(); e.shiftKey?askVersionNote():saveDoc(); return; }
     if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT'||e.target.tagName==='TEXTAREA') return;
+    if(e.target.closest&&e.target.closest('.ext-panel')) return;   // keys typed in an extension panel are its own
     if(edKey(e)) return;
     if(e.key==='e'&&!e.ctrlKey&&!e.metaKey){ setEditMode(!ED.on); return; }
     if(e.key==='s'){ if(STATE.running)pauseRun(); step(); }
@@ -4447,12 +4515,91 @@ function wire(){
   // initial
   $('#sampleSel').value='conformant';
   loadModel(samples['conformant'],'Loan review (BPMNx 1.1)');
+  Ext.ready();
 }
 function switchTab(which){
   const T={validate:'Validate',policy:'Policy',layout:'Layout',log:'Log',versions:'Versions'};
   for(const k in T){ $('#tab'+T[k]).classList.toggle('on',k===which); $('#'+k+'Body').style.display=k===which?'':'none'; }
   if(which==='log') renderLog();
 }
+
+/* ===================================================================
+   EXTENSION API: window.BPMNxBench. Lets a script on the same page add a side
+   panel and work on the open model. Every change goes through the editor's
+   undo stack. Documented in bench/EXTENSIONS.md.
+   =================================================================== */
+/* the current drawing, reused for a document without one when both have the same elements and arrows */
+function withCurrentDiagram(text){
+  const a=STATE.model, b=parseModel(text);
+  if(!a||!b.ok||b.diShapes.size) return text;
+  const shape=m=>JSON.stringify([
+    [...m.nodesById.values()].map(n=>[n.id,n.local,n.parentId,n.attachedToRef]).sort(),
+    [...m.flowsById.values(),...m.messageFlows].map(f=>[f.id,f.sourceRef,f.targetRef]).sort(),
+    [...m.lanesById.values()].map(l=>[l.id,[...l.flowNodeRefs].sort()]).sort(),
+    [...m.participantsById.keys()].sort()]);
+  if(shape(a)!==shape(b)) return text;
+  const from=docWithDI().documentElement, doc=parseXml(text), defs=doc.documentElement;
+  for(const d of [...defs.getElementsByTagNameNS(DI,'BPMNDiagram')]) d.remove();
+  defs.appendChild(doc.importNode(kid(from,DI,'BPMNDiagram'),true));
+  defs.setAttribute('exporter','BPMNx Bench'); defs.setAttribute('exporterVersion',BENCH_VERSION);
+  return xmlOf(doc);
+}
+/* replace the whole document as one undoable step */
+function replaceDocument(text, label){
+  if(!STATE.model) return {ok:false, error:'no model is open'};
+  const m=parseModel(text);
+  if(!m.ok) return {ok:false, error:m.parseError||'could not parse XML'};
+  const before=STATE.srcText;
+  text=withCurrentDiagram(text);
+  if(text===before) return {ok:true, changed:false};
+  pauseRun(); STATE.pending=null; clearBranchPicker();
+  if(!applyText(text)) return {ok:false, error:'could not apply the document'};
+  if(ED.on && !isBenchLayout(STATE.model.defs)) applyText(xmlOf(docWithDI()));   // editing needs every position explicit
+  ED.undo.push({text:before,label}); if(ED.undo.length>ED.MAXUNDO) ED.undo.shift(); ED.redo=[];
+  setDirty(true); logMsg('sys','✎',label); renderLog();
+  return {ok:true, changed:true};
+}
+const findings=m=>validate(m).filter(d=>d.severity!=='ok').map(({severity,code,message,ref})=>({severity,code,message,ref:ref??null}));
+window.BPMNxBench=Object.freeze({
+  apiVersion:1,
+  benchVersion:BENCH_VERSION,
+  /* resolves once the page has started and its first model is open */
+  ready:Ext.whenReady,
+  /* the pure engine, for checking a document that is not open */
+  engine:Object.freeze({parseModel, validate, effectivePolicy}),
+  getState(){
+    const m=STATE.model, sc=STATE.selectedScope;
+    return {open:!!m, name:m?STATE.srcName:null, xml:m?STATE.srcText:null, dirty:ED.dirty, editing:ED.on,
+      canUndo:ED.undo.length>0, canRedo:ED.redo.length>0, findings:m?findings(m):[],
+      selection:!m?null:sc?{kind:sc.kind,id:sc.id}:STATE.selectedEdge?{kind:'flow',id:STATE.selectedEdge}
+        :STATE.selectedId?{kind:'element',id:STATE.selectedId}:null};
+  },
+  /* findings for any BPMN text, without opening it */
+  check(xml){ const m=parseModel(xml); return m.ok?{ok:true,findings:findings(m)}:{ok:false,error:m.parseError||'could not parse XML',findings:[]}; },
+  /* open a document as a new file; asks first when there are unsaved changes. false = not opened */
+  open(xml,name){
+    const c=this.check(xml); if(!c.ok) return false;
+    return loadModel(xml,name||'model.bpmn')!==false;
+  },
+  apply(xml,label){ return replaceDocument(xml,label||'apply document'); },
+  /* mutate(doc) changes a copy of the BPMN DOM; false from it, or no change, leaves the model alone */
+  edit(label,mutate){ return commit(label,doc=>mutate(doc)); },
+  undo, redo,
+  /* add the working copy to the Versions tab without downloading it or marking it saved */
+  async checkpoint(note){
+    if(!STATE.model) return null;
+    const {n,name,summary}=await recordVersion(note);
+    logMsg('sys','💾',`version ${n} kept in the Versions tab${summary?' · '+summary:''}`); renderLog(); renderVersions();
+    return {n,name,summary};
+  },
+  select(id){
+    const m=STATE.model; if(!m) return false;
+    if(m.nodesById.has(id)) select(id); else if(flowById(id)) selectEdge(id); else return false;
+    return true;
+  },
+  on:Ext.on,
+  addPanel:Ext.addPanel,
+});
 
 if(document.readyState!=='loading') wire(); else document.addEventListener('DOMContentLoaded',wire);
 
