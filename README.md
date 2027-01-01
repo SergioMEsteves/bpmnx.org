@@ -75,14 +75,22 @@ the Conformance and Policy tabs follow along.
 | Add | pick a shape in the palette, click the canvas (⊞ sub-process, ▤ pool; the first pool also wraps the existing process in one) |
 | Connect | drag the ● beside a selected element onto another element (sequence flow, or message flow across pools), onto an arrow to merge into it, or into empty space to append a task |
 | Reshape an arrow | select it, drag a segment; drag an end along its element to move the entry or exit point, onto another element to reconnect, or onto another arrow to merge (end) or split (start) there without a gateway; double-click a segment to remove a bend; *Re-route* hands it back to the router |
-| Lanes and pools | click a lane or pool band: the inspector splits a pool into lanes, adds lanes, deletes (a lane only when empty) and edits its guardrails |
+| Lanes and pools | click a lane or pool band: the inspector splits a pool into lanes, adds lanes, renames and deletes (a lane only when empty) |
 | Rename | double-click, F2 or Enter; or the inspector's *edit* block |
 | Change type / trigger / condition / default branch, add boundary events | inspector, *edit* block |
-| Edit guardrails | inspector, *BPMNx enhancement* block: AI or Program, agent, envelope, tools, constraints, reviews, escalations, properties. Click a lane or pool band to edit its enhancement |
 | Delete | Del or Backspace (takes boundary events, arrows and references with it) |
 | Undo / redo | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z (or Y) |
 | Save | Ctrl/Cmd+S or 💾: writes back to the file when it was opened with *Open file…* in a Chromium browser, otherwise downloads it |
 | Save a version | Ctrl/Cmd+Shift+S or *＋ Version*: downloads `name.vN.bpmn` and lists it in the **Versions** tab with your note and a change summary; *Restore* loads any version back (undoable) |
+
+### Enhancing (Bench 1.3)
+
+Press **✦ Enhance** (or `N`) to add the BPMNx layer to a process that is already modeled. Click an element and the
+inspector offers AI or Program, agent, envelope, tools, constraints, reviews, escalations and properties; click a lane or
+pool band for its guardrails. Enhance never changes the process itself, and Edit never shows BPMNx. Undo, save and
+versions work the same in both.
+
+### Saved work
 
 Unsaved work is autosaved in the browser; reopening the same file offers to
 restore it. Versions and drafts stay in this browser (IndexedDB) and are not
