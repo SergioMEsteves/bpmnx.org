@@ -39,7 +39,9 @@
   .brand{display:flex;flex-direction:column;line-height:1.05;margin-right:6px}
   .brand .name{font-family:var(--font-mono);font-weight:600;letter-spacing:.04em;font-size:15px}
   .brand .name b{color:var(--accent);font-weight:600}
-  .brand .sub{font-size:10.5px;color:var(--faint);letter-spacing:.02em}
+  .brand .sub{font-size:10.5px;color:var(--faint);letter-spacing:.02em;white-space:nowrap}
+  #toolsSel{width:96px}
+  #sampleSel{width:230px}
   header button, header .btn{white-space:nowrap}
   header select, header .seg, header .btn, header .pill{flex-shrink:0}
   .spacer{flex:1}
@@ -124,7 +126,8 @@
   /* canvas controls + collapsible side panel */
   .editbar{position:absolute;left:14px;top:14px;z-index:4;display:none;max-width:calc(100% - 330px);align-items:center;gap:8px;
     background:rgba(22,26,34,.96);border:1px solid var(--line2);border-radius:10px;padding:5px 8px;font-size:12px}
-  body.editing .editbar{display:flex}
+  body.editing .editbar,body.enhancing .editbar{display:flex}
+  body.enhancing #rerouteBtn{display:none}
   .editbar button{background:var(--raised2);border:1px solid var(--line2);color:var(--ink);border-radius:7px;padding:5px 10px;font-size:12px}
   .editbar button:disabled{opacity:.4;cursor:default}
   .editbar .tag{font-family:var(--font-mono);font-size:10.5px;color:var(--faint)}
@@ -152,7 +155,8 @@
   .ed-help[hidden]{display:none}
   .ed-help ul{margin:6px 0 0;padding-left:18px} .ed-help li{margin:5px 0;color:var(--muted)} .ed-help b{color:var(--ink)}
   .ed-help .x{float:right;background:none;border:0;color:var(--muted);font-size:16px;line-height:1}
-  body:not(.editing) .ed-help{display:none}
+  body:not(.editing):not(.enhancing) .ed-help{display:none}
+  body.editing .ed-help .for-enhance,body.enhancing .ed-help .for-edit{display:none}
   .ed-join{fill:#FFD36E;stroke:#161A22;stroke-width:1.5;pointer-events:none}
   .ver-pop{position:absolute;left:50%;top:70px;transform:translateX(-50%);z-index:30;background:rgba(22,26,34,.98);
     border:1px solid var(--escal);border-radius:12px;padding:12px 14px;width:360px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
@@ -167,7 +171,7 @@
   .ef-sub{margin-top:12px;font-family:var(--font-mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--escal)}
   .enh-edit{margin-top:12px}
   .btn.mini{font-size:11px;padding:3px 8px;margin-top:6px;margin-right:6px}
-  #editBtn.on{background:var(--escal);color:var(--bg);font-weight:600}
+  #editBtn.on,#enhanceBtn.on{background:var(--escal);color:var(--bg);font-weight:600}
   body.editing #tokenLayer{pointer-events:none}
   body.editing .node{cursor:move !important}
   .ed-sel{fill:none;stroke:#B197FC;stroke-width:1.4;stroke-dasharray:4 3;pointer-events:none}
@@ -325,7 +329,7 @@
     <option value="280">2×</option>
     <option value="120">4×</option>
   </select>
-  <div class="seg"><button id="editBtn" title="Edit the diagram (E)">✎ Edit</button></div>
+  <div class="seg"><button id="editBtn" title="Edit the process (E)">✎ Edit</button><button id="enhanceBtn" title="Add BPMNx to the process: what AI or a program does, and its guardrails (N)">✦ Enhance</button></div>
   <div class="seg"><button id="manualBtn" class="on" title="Pick gateway branches and boundary-event paths by hand">⛢ Manual branch</button></div>
   <select id="toolsSel" title="Reports and exports">
     <option value="">Tools ▾</option>
@@ -343,15 +347,21 @@
     <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
     <div class="palette" id="palette"></div>
     <div class="ed-help" id="edHelp" hidden>
-      <div class="eyebrow">editing <button class="x" id="helpClose" title="Close">×</button></div>
-      <ul>
+      <div class="eyebrow"><span class="for-edit">editing</span><span class="for-enhance">enhancing</span> <button class="x" id="helpClose" title="Close">×</button></div>
+      <ul class="for-enhance">
+        <li><b>Elements</b>: click one and choose whether AI or a program does it. Then set its agent, limits, tools, reviews and escalations in the inspector.</li>
+        <li><b>Lanes and pools</b>: click a band to set guardrails for everything in it.</li>
+        <li><b>The process itself</b> can't change here. Use ✎ Edit to move, add, rename or connect elements.</li>
+        <li><b>Undo / redo</b>: Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z. <b>Save</b>: Ctrl/Cmd+S. <b>New version</b>: Ctrl/Cmd+Shift+S.</li>
+      </ul>
+      <ul class="for-edit">
         <li><b>Add</b>: pick a shape in the palette on the left, then click the canvas. ⊞ is a sub-process, ▤ a pool.</li>
         <li><b>Move</b>: drag an element. It snaps to a 10px grid (hold Alt to place freely). Arrow keys nudge, Shift ×5.</li>
         <li><b>Select several</b>: Shift-click, or Shift-drag a box on empty canvas.</li>
         <li><b>Resize</b>: drag the corner squares of a task or sub-process, the bottom edge of a lane or pool, or a pool's right edge.</li>
         <li><b>Connect</b>: select an element and drag the green ● onto another element. Drop it on an arrow to merge into that arrow, or on empty space to add the next task.</li>
         <li><b>Arrows</b>: click one, then drag a segment to reshape it. Drag an end (yellow ○) along its element to move the entry or exit point, onto another element to reconnect, or onto another arrow to merge or split there. Double-click a segment to remove a bend; <i>Re-route</i> resets it.</li>
-        <li><b>Lanes and pools</b>: click a lane or pool band to select it; the inspector adds lanes, deletes, and edits its guardrails.</li>
+        <li><b>Lanes and pools</b>: click a lane or pool band to select it; the inspector renames, adds and deletes them.</li>
         <li><b>Rename</b>: double-click, F2 or Enter. <b>Delete</b>: Del or Backspace.</li>
         <li><b>Undo / redo</b>: Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z. <b>Save</b>: Ctrl/Cmd+S. <b>New version</b>: Ctrl/Cmd+Shift+S.</li>
       </ul>
@@ -362,7 +372,7 @@
       <button id="saveBtn" title="Save (Ctrl/Cmd+S): writes back to the opened file where the browser allows, else downloads">💾 Save</button>
       <button id="versionBtn" title="Save as a new version (Ctrl/Cmd+Shift+S): name.vN.bpmn, kept in the Versions tab">＋ Version</button>
       <span class="tag" id="dirtyTag">saved</span>
-      <button id="helpBtn" class="q" title="How to edit">?</button>
+      <button id="helpBtn" class="q" title="Help">?</button>
     </div>
     <div class="legend" id="legend">
       <h4 title="Click to collapse">Reading the canvas ▾</h4>
@@ -1549,6 +1559,7 @@ function renderDiagram(){
     drawEdgeLabel(labLayer, pl.lines, pl.pos.x, pl.pos.y, e.branch, e.id===STATE.selectedEdge);
   }
   if(ED.on) drawEditOverlay(root);
+  else if(ENHANCE.on) drawEnhanceOverlay(root);
   // token layer on top
   root.appendChild(svgNode('g',{id:'tokenLayer'}));
   renderTokens();
@@ -2154,7 +2165,7 @@ function renderInspector(){
   // remove previous body
   const old=$('#inspBody'); if(old) old.remove();
   if(STATE.selectedEdge){ empty.style.display='none'; renderEdgeInspector(); return; }
-  if(STATE.selectedScope && ED.on){ empty.style.display='none'; renderScopeInspector(); return; }
+  if(STATE.selectedScope && (ED.on||ENHANCE.on)){ empty.style.display='none'; renderScopeInspector(); return; }
   const n = STATE.selectedId? STATE.model.nodesById.get(STATE.selectedId):null;
   if(!n){ empty.style.display=''; return; }
   empty.style.display='none';
@@ -2184,7 +2195,8 @@ function renderInspector(){
 
   const main=el('div','insp-body');
   renderBrief(main,n);
-  if(ED.on){ renderEditFields(main,n); const tmp=el('div'); renderEnhEditor(tmp,'element',n.id); while(tmp.firstChild) main.insertBefore(tmp.firstChild, main.children[1]||null); }
+  if(ED.on){ renderEditFields(main,n); body.appendChild(main); ins.appendChild(body); return; }   // the process only: BPMNx belongs to Enhance
+  if(ENHANCE.on){ const tmp=el('div'); renderEnhEditor(tmp,'element',n.id); while(tmp.firstChild) main.insertBefore(tmp.firstChild, main.firstChild); }
   if(n.enh){
     renderResolver(main,n);
     renderAgent(main,n);
@@ -2999,6 +3011,7 @@ function resetEditor(){ ED.undo=[]; ED.redo=[]; ED.sel=new Set(); ED.drag=null; 
 /* ---- edit mode ---- */
 function setEditMode(on){
   if(!STATE.model){ on=false; }
+  if(on) setEnhanceMode(false);
   ED.on=on; if(on){ pauseRun(); STATE.pending=null; clearBranchPicker(); }
   document.body.classList.toggle('editing',on);
   const b=$('#editBtn'); if(b){ b.classList.toggle('on',on); b.textContent=on?'✎ Editing':'✎ Edit'; }
@@ -3008,8 +3021,27 @@ function setEditMode(on){
     if(applyText(xmlOf(docWithDI()))){ ED.undo.push({text:before,label:'freeze layout'}); ED.redo=[];
       logMsg('sys','✎','edit mode: layout written to BPMNDI so every shape has a fixed position'); renderLog(); }
   } else renderDiagram();
-  if(!on){ ED.sel=new Set(); armPalette(null); if(STATE.selectedScope){ STATE.selectedScope=null; renderInspector(); } }
-  updateEditBar();
+  if(!on){ ED.sel=new Set(); armPalette(null); STATE.selectedScope=null; }
+  renderInspector(); updateEditBar();
+}
+/* ---- enhance mode ----
+   Edit changes the process; Enhance adds the BPMNx layer on top of it and leaves
+   the process alone. One is on at a time. They share commit/undo and the edit bar. */
+const ENHANCE={on:false};
+function setEnhanceMode(on){
+  if(!STATE.model) on=false;
+  if(on===ENHANCE.on) return;
+  if(on && ED.on) setEditMode(false);
+  ENHANCE.on=on; if(on){ pauseRun(); STATE.pending=null; clearBranchPicker(); }
+  document.body.classList.toggle('enhancing',on);
+  const b=$('#enhanceBtn'); b.classList.toggle('on',on); b.textContent=on?'✦ Enhancing':'✦ Enhance';
+  if(!on) STATE.selectedScope=null;
+  renderDiagram(); renderInspector(); updateEditBar();
+}
+function drawEnhanceOverlay(root){
+  const sc=STATE.selectedScope, d=STATE.diag; if(!sc) return;
+  const b=(sc.kind==='lane'?d.lanes:d.pools).find(x=>x.id===sc.id);
+  if(b) root.appendChild(svgNode('rect',{class:'ed-sel',x:b.x+2,y:b.y+2,width:b.w-4,height:b.h-4,rx:3}));
 }
 function updateEditBar(){
   const u=$('#undoBtn'), r=$('#redoBtn'), s=$('#dirtyTag');
@@ -3701,6 +3733,7 @@ function renderScopeInspector(){
   head.querySelector('.insp-title').textContent=scopeTitle(kind,id); head.querySelector('.insp-sub').textContent=id;
   body.appendChild(head);
   const main=el('div','insp-body');
+  if(ENHANCE.on){ renderEnhEditor(main,kind,id); body.appendChild(main); ins.appendChild(body); return; }
   const sec=el('section','block edit-fields'); sec.innerHTML='<div class="eyebrow">edit</div>';
   const r=el('label','ef-row'); r.innerHTML='<span>Name</span>'; const i=el('input'); i.value=scopeTitle(kind,id)===id?'':scopeTitle(kind,id);
   i.addEventListener('change',()=>rename(id,i.value)); i.addEventListener('keydown',ev=>{ ev.stopPropagation(); if(ev.key==='Enter') i.blur(); });
@@ -3713,7 +3746,6 @@ function renderScopeInspector(){
   const dl=el('button','btn ghost'); dl.textContent='🗑 Delete '+(kind==='lane'?'lane':'pool'); dl.title=kind==='lane'?'Only an empty lane can be deleted':'Deletes the pool, its process and everything in it';
   dl.onclick=deleteScope; acts.appendChild(dl);
   sec.appendChild(acts);
-  renderEnhEditor(main,kind,id);
   body.appendChild(main); ins.appendChild(body);
 }
 
@@ -3854,7 +3886,7 @@ async function offerDraft(){
   const bar=el('div','draft-bar'); bar.id='draftBar';
   const t=el('span'); t.textContent=`Unsaved edits to ${key} from ${new Date(d.ts).toLocaleString()} were kept.`; bar.appendChild(t);
   const r=el('button','btn'); r.textContent='Restore'; const x=el('button','btn ghost'); x.textContent='Discard';
-  r.onclick=()=>{ bar.remove(); const before=STATE.srcText; if(applyText(d.text)){ ED.undo.push({text:before,label:'restore draft'}); if(!ED.on) setEditMode(true); setDirty(true); logMsg('sys','↺','restored unsaved draft'); renderLog(); } };
+  r.onclick=()=>{ bar.remove(); const before=STATE.srcText; if(applyText(d.text)){ ED.undo.push({text:before,label:'restore draft'}); if(!ED.on&&!ENHANCE.on) setEditMode(true); setDirty(true); logMsg('sys','↺','restored unsaved draft'); renderLog(); } };
   x.onclick=()=>{ bar.remove(); Store.dropDraft(key); };
   bar.appendChild(r); bar.appendChild(x); $('#canvasWrap').appendChild(bar);
 }
@@ -4327,11 +4359,12 @@ function buildPalette(){
     b.addEventListener('click',()=>armPalette(ED.armed===it.key?null:it.key)); pal.appendChild(b); }
 }
 function edKey(e){
-  if(!ED.on) return false;
+  if(!ED.on && !ENHANCE.on) return false;
   const mod=e.ctrlKey||e.metaKey;
   if(mod && (e.key==='z'||e.key==='Z')){ e.preventDefault(); e.shiftKey?redo():undo(); return true; }
   if(mod && (e.key==='y'||e.key==='Y')){ e.preventDefault(); redo(); return true; }
   if(e.key==='Escape'){ if(ED.armed){ armPalette(null); return true; } ED.sel=new Set(); clearSelection(); return true; }
+  if(ENHANCE.on) return false;     // the rest changes the process
   if(e.key==='Delete'||e.key==='Backspace'){ e.preventDefault(); if(STATE.selectedScope && !STATE.selectedId && !STATE.selectedEdge) deleteScope(); else deleteSelection(); return true; }
   if((e.key==='F2'||e.key==='Enter') && STATE.selectedId){ e.preventDefault(); inlineRename(STATE.selectedId); return true; }
   const arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
@@ -4347,6 +4380,7 @@ function edKey(e){
 function loadModel(xmlText, srcName){
   if(ED.dirty){ if(!confirm('Discard unsaved changes to '+(STATE.srcName||'this model')+'?')) return false; Store.dropDraft(docKey()); }
   if(ED.on) setEditMode(false);
+  setEnhanceMode(false);
   pauseRun();
   const m=parseModel(xmlText);
   if(!m.ok){
@@ -4430,6 +4464,7 @@ function wire(){
   });
   // editor
   $('#editBtn').addEventListener('click',()=>setEditMode(!ED.on));
+  $('#enhanceBtn').addEventListener('click',()=>setEnhanceMode(!ENHANCE.on));
   buildPalette();
   $('#undoBtn').addEventListener('click',undo);
   $('#redoBtn').addEventListener('click',redo);
@@ -4449,7 +4484,7 @@ function wire(){
   // swallow the synthetic click that follows a pan-drag so it doesn't change selection
   svg.addEventListener('click',e=>{
     if(STATE._panMoved){ e.stopPropagation(); STATE._panMoved=false; return; }
-    if(ED.on && (e.target===svg || e.target.id==='viewRoot' || e.target.closest('#editOverlay')===null && !e.target.closest('.node,.edge'))){
+    if((ED.on||ENHANCE.on) && (e.target===svg || e.target.id==='viewRoot' || e.target.closest('#editOverlay')===null && !e.target.closest('.node,.edge'))){
       const sc=e.target.closest&&e.target.closest('[data-scope]');
       ED.sel=new Set(); STATE.selectedId=null; STATE.selectedEdge=null;
       if(sc){ const [kind,...rest]=sc.getAttribute('data-scope').split(':'); STATE.selectedScope={kind,id:rest.join(':')}; }
@@ -4510,6 +4545,7 @@ function wire(){
     if(e.target.closest&&e.target.closest('.ext-panel')) return;   // keys typed in an extension panel are its own
     if(edKey(e)) return;
     if(e.key==='e'&&!e.ctrlKey&&!e.metaKey){ setEditMode(!ED.on); return; }
+    if(e.key==='n'&&!e.ctrlKey&&!e.metaKey){ setEnhanceMode(!ENHANCE.on); return; }
     if(e.key==='s'){ if(STATE.running)pauseRun(); step(); }
     else if(e.key===' '){ e.preventDefault(); toggleRun(); }
     else if(e.key==='r'){ resetSim(false); }
@@ -4577,7 +4613,7 @@ window.BPMNxBench=Object.freeze({
   engine:Object.freeze({parseModel, validate, effectivePolicy}),
   getState(){
     const m=STATE.model, sc=STATE.selectedScope;
-    return {open:!!m, name:m?STATE.srcName:null, xml:m?STATE.srcText:null, dirty:ED.dirty, editing:ED.on,
+    return {open:!!m, name:m?STATE.srcName:null, xml:m?STATE.srcText:null, dirty:ED.dirty, editing:ED.on, enhancing:ENHANCE.on,
       canUndo:ED.undo.length>0, canRedo:ED.redo.length>0, findings:m?findings(m):[],
       selection:!m?null:sc?{kind:sc.kind,id:sc.id}:STATE.selectedEdge?{kind:'flow',id:STATE.selectedEdge}
         :STATE.selectedId?{kind:'element',id:STATE.selectedId}:null};

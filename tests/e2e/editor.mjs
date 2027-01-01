@@ -122,6 +122,14 @@ const fill = async (label, val) => {
   else { await c.fill(val); await c.evaluate(e => e.dispatchEvent(new Event('change'))); }
 };
 await page.evaluate(() => select('Task_Classify'));
+C.check(await page.evaluate(() => !document.querySelector('.enh-edit') && !!document.querySelector('.edit-fields')), 'Edit shows process fields only, no BPMNx');
+const textBefore = await page.evaluate(() => STATE.srcText);
+await page.click('#enhanceBtn');
+C.check(await page.evaluate(() => !ED.on && ENHANCE.on && !!document.querySelector('.enh-edit') && !document.querySelector('.edit-fields:not(.enh-edit)') && getComputedStyle($('#palette')).display === 'none'), 'Enhance replaces Edit and shows BPMNx fields only, for the same element');
+await drag(await centerOf('.node[data-id="Task_Classify"]'), 40, 40);
+await page.evaluate(() => select('Task_Classify'));
+for (const k of ['Delete', 'ArrowRight', 'F2']) await page.keyboard.press(k);
+C.check(await page.evaluate(() => STATE.srcText) === textBefore && !(await page.$('.ed-inline')), 'Enhance cannot move, delete or rename');
 await fill('Confidence', '0.9');
 await fill('Tools denied', 'payments.charge: never charges');
 const pol = await page.evaluate(() => { const e = effectivePolicy(STATE.model, STATE.model.nodesById.get('Task_Classify')); return { conf: e.confidenceThreshold.val, deny: e.toolDeny.map(t => t.ref) }; });
@@ -140,7 +148,15 @@ const laneSpot = await page.evaluate(() => { const l = STATE.diag.lanes.find(l =
 await page.mouse.click(laneSpot.x, laneSpot.y);
 C.check(await page.evaluate(() => STATE.selectedScope && STATE.selectedScope.id === 'Lane_AI'), 'clicking a lane band selects the lane');
 await fill('Tools denied', 'email.send\nbilling\nsms.send: no texting');
-C.check(await page.evaluate(() => effectivePolicy(STATE.model, STATE.model.nodesById.get('Task_Draft')).toolDeny.some(t => t.ref === 'sms.send')), 'a lane deny added in the form is inherited by its elements');
+const laneDeny = () => page.evaluate(() => effectivePolicy(STATE.model, STATE.model.nodesById.get('Task_Draft')).toolDeny.some(t => t.ref === 'sms.send'));
+C.check(await laneDeny(), 'a lane deny added in the form is inherited by its elements');
+await page.evaluate(() => document.activeElement.blur());
+await page.keyboard.press('Control+z');
+C.check(!(await laneDeny()), 'Ctrl+Z works in the Enhance view');
+await page.keyboard.press('Control+Shift+z');
+if (process.env.SHOT) { await page.evaluate(() => select('Task_Classify')); await page.screenshot({ path: process.env.SHOT }); }
+await page.keyboard.press('e');
+C.check(await page.evaluate(() => ED.on && !ENHANCE.on), 'E switches from Enhance back to Edit');
 
 // ---- save, versions, autosave (#12) ----
 await page.waitForTimeout(1400);                                  // autosave settles

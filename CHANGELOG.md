@@ -37,7 +37,9 @@ Tracked in the [v1.3 milestone](https://github.com/SergioMEsteves/bpmnx.org/mile
     boundary events, arrows and every reference). The inspector's *edit* block
     sets name, type, event trigger, flow condition and default branch, and adds
     boundary events. (#10)
-  - BPMNx enhancements: in edit mode the inspector edits the whole marker on
+  - BPMNx enhancements have their own view, ✦ Enhance (or `N`), separate from
+    ✎ Edit: Edit changes the process, Enhance adds BPMNx to it and can't move,
+    add or delete anything. Its inspector edits the whole marker on
     an element, lane or pool (click a lane or pool band to select it): AI or
     Program, agent (role, model class, prompt, contracts), envelope (confidence,
     max steps, time budget, retry, audited, irreversible, allowed and denied
@@ -55,7 +57,7 @@ Tracked in the [v1.3 milestone](https://github.com/SergioMEsteves/bpmnx.org/mile
     so accounts and cloud storage can replace it. (#12)
   - after first review: the **?** button opens a help panel on click; the
     palette adds expanded sub-processes and pools (the first pool wraps the
-    existing process in a collaboration); the pool and lane inspector splits a
+    existing process in a collaboration); the pool and lane inspector in Edit splits a
     pool into lanes, adds and deletes lanes and deletes pools; arrow ends can be
     dragged along their element to move the entry or exit point, or dropped on
     another arrow to merge into it (or split from it) without a gateway; the

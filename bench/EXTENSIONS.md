@@ -19,7 +19,7 @@ the Bench looks and behaves the same.
 |---|---|
 | `apiVersion` | `1`. Raised when a change breaks existing extensions. |
 | `ready` | Promise, resolved once the Bench has started. |
-| `getState()` | `{open, name, xml, dirty, editing, canUndo, canRedo, findings, selection}`. `selection` is `{kind, id}` (`element`, `flow`, `lane`, `participant`) or `null`. |
+| `getState()` | `{open, name, xml, dirty, editing, enhancing, canUndo, canRedo, findings, selection}`. `selection` is `{kind, id}` (`element`, `flow`, `lane`, `participant`) or `null`. |
 | `check(xml)` | Conformance findings for any BPMN text without opening it: `{ok, error, findings}`. |
 | `apply(xml, label)` | Replaces the document as **one undoable step**: `{ok, changed, error}`. Unreadable XML is refused and the model is left alone. |
 | `edit(label, mutate)` | Changes a copy of the BPMN DOM (`mutate(doc)`) as one undoable step. Returns whether anything changed. |
